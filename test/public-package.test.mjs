@@ -16,7 +16,7 @@ const read=(p,enc='utf8')=>fs.readFileSync(path.join(root,p),enc);
 const buf=p=>fs.readFileSync(path.join(root,p));
 const exists=p=>fs.existsSync(path.join(root,p));
 const pkg=JSON.parse(read('package.json'));
-const repo='https://github.com/readysteadyscience/lanverse-omni';
+const repo='https://github.com/lanverse-omni/lanverse-omni';
 const FORBIDDEN_NAMES=['evidence','research','dist','archive'];
 // Worktree guard: clone-root .git is normal VCS metadata and is allowed (it is never shipped in npm pack).
 // Every other forbidden tree/name is still rejected, including nested .git directories.
@@ -43,6 +43,9 @@ test('public metadata is complete and points to the canonical repository',()=>{
  for(const s of ['preinstall','install','postinstall','prepare'])assert.equal(pkg.scripts?.[s],undefined,'install-time script must not exist: '+s);
  for(const [k,v] of Object.entries(pkg.exports)){if(k.includes('*'))continue;assert.ok(exists(v.replace(/^\.\//,'')),'export missing '+k);}assert.ok(exists('locale/en.json')&&exists('locale/zh.json'));
  for(const f of ['index.js','client.js','cordis.patch.yml','icon.png','LICENSE','README.md','VERSIONING.md','ATTRIBUTION.md','CHANGELOG.md','screenshots.json'])assert.ok(exists(f),'missing '+f);
+ const oldOwner='ready'+'steadyscience';
+ for(const f of ['README.md','package.json','CHANGELOG.md','VERSIONING.md','ATTRIBUTION.md','screenshots.json'])assert.equal(read(f).includes(oldOwner),false,'old repository owner must not remain in public file '+f);
+ assert.ok(read('README.md').includes(repo)&&read('README.md').includes(repo+'/issues'));
 });
 test('LICENSE, VERSIONING and attribution notices are present',()=>{
  const lic=read('LICENSE');assert.ok(lic.startsWith('MIT License\n\nCopyright (c) 2026 Lanverse Omni contributors'));assert.ok(lic.includes('THE SOFTWARE IS PROVIDED "AS IS"'));

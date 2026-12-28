@@ -4,7 +4,7 @@
 
 Version 1.0.0 · DSH 0.4.0-rc.1 (tested) · MIT
 
-[GitHub repository](https://github.com/readysteadyscience/lanverse-omni) · [Issues](https://github.com/readysteadyscience/lanverse-omni/issues)
+[GitHub repository](https://github.com/lanverse-omni/lanverse-omni) · [Issues](https://github.com/lanverse-omni/lanverse-omni/issues)
 
 Lanverse Omni is an independent community plugin, not an official DeepSeek product. It adds a website-like control page, a small pane-anchored whale companion, and local tools for usage awareness, project memory, restore points, and event notifications inside DeepSeek Harness.
 
@@ -91,7 +91,7 @@ Version numbers use `x.y.z` with **no automatic reset of lower digits**:
 
 Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. This first public release is `1.0.0`; the next development iteration after it is `1.0.1`.
 
-See [VERSIONING.md](VERSIONING.md) for the full rule. Please open an issue or pull request via [GitHub Issues](https://github.com/readysteadyscience/lanverse-omni/issues) before contributing; changes should keep the rule above and include tests. Contributions that add a capability advance `y` while keeping `z` (for example `1.0.2 → 1.1.2`), fixes advance only `z`, and only a major capability update advances `x` while keeping `y.z` (for example `1.2.3 → 2.2.3`). The third digit is never reset to zero; update classes are assigned during planning and acceptance.
+See [VERSIONING.md](VERSIONING.md) for the full rule. Please open an issue or pull request via [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) before contributing; changes should keep the rule above and include tests. Contributions that add a capability advance `y` while keeping `z` (for example `1.0.2 → 1.1.2`), fixes advance only `z`, and only a major capability update advances `x` while keeping `y.z` (for example `1.2.3 → 2.2.3`). The third digit is never reset to zero; update classes are assigned during planning and acceptance.
 
 ## License and third-party notices
 
@@ -105,7 +105,7 @@ Lanverse Omni is released under the **MIT License**; see [LICENSE](LICENSE). Bun
 
 版本 1.0.0 · 已实测 DSH 0.4.0-rc.1 · MIT
 
-[GitHub 仓库](https://github.com/readysteadyscience/lanverse-omni) · [问题反馈](https://github.com/readysteadyscience/lanverse-omni/issues)
+[GitHub 仓库](https://github.com/lanverse-omni/lanverse-omni) · [问题反馈](https://github.com/lanverse-omni/lanverse-omni/issues)
 
 Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 DeepSeek Harness 内提供网页式的控制首页、锚定在对话主窗格内的小鲸鱼陪伴层，以及用量、项目记忆、文件恢复点和事件通知等本地工具。
 
@@ -181,7 +181,7 @@ Lanverse Omni 本地优先，无遥测、无统计、无广告，也没有插件
 
 Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。本次首次公开发布统一为 `1.0.0`；首次发布后的下一开发迭代为 `1.0.1`。
 
-详见 [VERSIONING.md](VERSIONING.md)。贡献前请先通过 [GitHub Issues](https://github.com/readysteadyscience/lanverse-omni/issues) 讨论；改动应遵守上述规则并附带测试。新增能力只让第二位加 1 且第三位保持不归零（如 `1.0.2 → 1.1.2`，后续修复 `1.1.2 → 1.1.3`，再加能力 `1.1.3 → 1.2.3`）；只有特大能力更新才第一位加 1、其余两位保留（如 `1.2.3 → 2.2.3`）；第三位永不归零。更新类别由规划验收时标注。
+详见 [VERSIONING.md](VERSIONING.md)。贡献前请先通过 [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) 讨论；改动应遵守上述规则并附带测试。新增能力只让第二位加 1 且第三位保持不归零（如 `1.0.2 → 1.1.2`，后续修复 `1.1.2 → 1.1.3`，再加能力 `1.1.3 → 1.2.3`）；只有特大能力更新才第一位加 1、其余两位保留（如 `1.2.3 → 2.2.3`）；第三位永不归零。更新类别由规划验收时标注。
 
 ## 许可证与第三方声明
 

@@ -61,11 +61,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/readysteadyscience/lanverse-omni"
+    "url": "https://github.com/lanverse-omni/lanverse-omni"
   },
-  "homepage": "https://github.com/readysteadyscience/lanverse-omni#readme",
+  "homepage": "https://github.com/lanverse-omni/lanverse-omni#readme",
   "bugs": {
-    "url": "https://github.com/readysteadyscience/lanverse-omni/issues"
+    "url": "https://github.com/lanverse-omni/lanverse-omni/issues"
   },
   "author": "Lanverse Omni contributors",
   "keywords": [
