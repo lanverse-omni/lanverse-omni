@@ -1,0 +1,31 @@
+{
+  "schema": "lanverse-omni.sidebar-mono-badge.v1",
+  "kind": "full-colour-mono-badge-transparent-outside-circle",
+  "source": {
+    "file": "brand/source/omni-logo-mono-backup-1254.png",
+    "sha256": "4bcea786c2919e145fe9a423e37001481370aad99fa0120f13fe0a66ccbcf5bd",
+    "width": 1254,
+    "palette": "black-disk-white-ring-circuit-Omni"
+  },
+  "circle": {
+    "cx": 626.4135920220874,
+    "cy": 626.5477720853047,
+    "r": 626.8934136201526
+  },
+  "derived": [
+    {
+      "width": 256,
+      "height": 256,
+      "file": "brand/derived/omni-sidebar-mono-badge-256.png",
+      "bytes": 70483,
+      "sha256": "41b158274951402d1f2f0f3e50ee178a7a8fa7e43ac7f1d4f2c172f9fcf8b11a"
+    },
+    {
+      "width": 128,
+      "height": 128,
+      "file": "brand/derived/omni-sidebar-mono-badge-128.png",
+      "bytes": 27840,
+      "sha256": "dc3ccebe85f2c2272881362f4e4e022a9719eae6161a3246137a507c92d0df4d"
+    }
+  ]
+}

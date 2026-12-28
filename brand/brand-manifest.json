@@ -1,0 +1,38 @@
+{
+  "schema": "lanverse-omni.brand-assets.v1",
+  "master": {
+    "file": "brand/source/omni-logo-blue-cyan-1254.png",
+    "role": "official-primary-blue-cyan-gradient",
+    "sha256": "7d946ecc2b1b830ffd82d6e91e2ecfa77037d144eb64dc8dd41153a5f9da89fe",
+    "width": 1254,
+    "height": 1254,
+    "format": "PNG",
+    "mode": "RGBA"
+  },
+  "backup": {
+    "file": "brand/source/omni-logo-mono-backup-1254.png",
+    "role": "unused-backup-mono-not-shipped-in-ui",
+    "sha256": "4bcea786c2919e145fe9a423e37001481370aad99fa0120f13fe0a66ccbcf5bd"
+  },
+  "processing": "alpha only: exterior sensor noise a<=8 to 0, interior a>=250 to opaque; RGB untouched; premultiplied Lanczos downsample; transparent inset; no recolor/redraw/text",
+  "derived": [
+    {
+      "file": "brand/derived/omni-logo-color-256.png",
+      "width": 256,
+      "height": 256,
+      "glyph": 232,
+      "transparentInset": 12,
+      "bytes": 62501,
+      "sha256": "aec2aecf48efa04a36c1c2b9291ec160bc614b73a520ac66e92297868ee24495"
+    },
+    {
+      "file": "brand/derived/omni-logo-color-128.png",
+      "width": 128,
+      "height": 128,
+      "glyph": 116,
+      "transparentInset": 6,
+      "bytes": 19712,
+      "sha256": "5fac5606cf1a792fec81ca16b58983d264db979a78534bc3a6141718a68062d7"
+    }
+  ]
+}

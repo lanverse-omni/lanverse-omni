@@ -1,0 +1,84 @@
+{
+  "name": "@lanverse/dsh-omni",
+  "version": "1.0.0",
+  "description": "Lanverse Omni — local-first companion and workbench plugin for DeepSeek Harness: embedded dashboard, project continuity, file restore points, event center, local memory and usage awareness.",
+  "license": "MIT",
+  "private": false,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.png"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "preferences.js",
+    "memory-ledger.js",
+    "workspace-compat.js",
+    "runtime/",
+    "cordis.patch.yml",
+    "locale/",
+    "icon.png",
+    "ATTRIBUTION.md",
+    "LICENSE",
+    "README.md",
+    "VERSIONING.md",
+    "CHANGELOG.md",
+    "screenshots.json",
+    "docs/screenshots/"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check:build": "node scripts/build.mjs --check",
+    "test": "node --test test/*.test.mjs",
+    "verify": "npm run check:build && npm test",
+    "prepack": "npm run check:build"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.19.0"
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-remote-access"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/readysteadyscience/lanverse-omni"
+  },
+  "homepage": "https://github.com/readysteadyscience/lanverse-omni#readme",
+  "bugs": {
+    "url": "https://github.com/readysteadyscience/lanverse-omni/issues"
+  },
+  "author": "Lanverse Omni contributors",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "lanverse",
+    "local-first",
+    "workbench",
+    "memory",
+    "restore-points",
+    "productivity"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

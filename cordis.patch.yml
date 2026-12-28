@@ -1,0 +1,6 @@
+# Lanverse Omni bundle layer. DSH 0.4 mounts the official session-search-sqlite provider by default;
+# Omni only inserts its own plugin row and never overrides official session-query/session-search config.
+- insert:
+    - id: lanverse-omni
+      name: '@lanverse/dsh-omni'
+      config: {}
