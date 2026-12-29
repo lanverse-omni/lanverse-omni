@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — DSH 0.4.0-rc.2 compatibility
+
+- Maintenance/compatibility release for DeepSeek Harness 0.4.0-rc.2: `engines.dsh` now also accepts `0.4.0-rc.2` while keeping every previously verified release (`0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-rc.1 || 0.4.0-rc.2`).
+- Verified against the installed DSH 0.4.0-rc.2 runtime and its upgrade guides in an isolated profile; no runtime API change was required. The only rc.2 upgrade note — new host-created text files defaulting to mode `0644` — does not affect Omni's own storage code.
+- Package metadata, embedded page version and self-check are updated to `1.0.1`; the first public stable release remains `1.0.0`.
+
 ## 1.0.0 — first public stable release
 
 > Versioning note: Lanverse Omni uses one continuous `x.y.z` line shared by internal dev, candidates, package metadata, page versions, and public releases. Patch/test iterations only advance `z`; new capabilities advance `y` while keeping `z`; only major capability updates advance `x` while keeping `y.z`; the third digit is never reset to zero. Release closure increments from the latest dev to the next patch for every artifact together. This first public release is `1.0.0`; the next development iteration is `1.0.1`. It consolidates the embedded-page redesign and the 0.36–0.40 capability line. See [VERSIONING.md](VERSIONING.md).

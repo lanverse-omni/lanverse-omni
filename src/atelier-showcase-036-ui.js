@@ -54,7 +54,7 @@ function createGlassAtelier036(React, ReactDOM) {
     const en = Boolean(lang) && String(lang).toLowerCase().startsWith('en');
     const C = OMNI036_CONTENT[en ? 'en' : 'zh'];
     const NAV = [C.nav[0], C.nav[1], ['om36-workbench', en ? 'Workbench' : '工作台'], C.nav[2], C.nav[3]];
-    const VER = typeof OMNI_UI_VERSION !== 'undefined' ? OMNI_UI_VERSION : '1.0.0';
+    const VER = typeof OMNI_UI_VERSION !== 'undefined' ? OMNI_UI_VERSION : '1.0.1';
     const [settings, setSettings] = useState({ kind: 'loading' });
     const [draft, setDraft] = useState(null);
     const [feedback, setFeedback] = useState('');
@@ -164,7 +164,7 @@ function createGlassAtelier036(React, ReactDOM) {
       const R = (id, label, value, note, tone) => ({ id, label, value, note, tone });
       const results = [];
       results.push(R('plugin', C.check.labels.plugin, 'v' + VER, C.check.notes.plugin, 'ok'));
-      const verifiedDsh = ['0.4.0-rc.1'];
+      const verifiedDsh = ['0.4.0-rc.1','0.4.0-rc.2'];
       if (version) results.push(R('dsh', C.check.labels.dsh, version + ' · ' + (verifiedDsh.includes(version) ? C.check.values.dshOk : C.check.values.dshWarn), verifiedDsh.includes(version) ? C.check.notes.dshOk : C.check.notes.dshWarn, verifiedDsh.includes(version) ? 'ok' : 'warn'));
       else results.push(R('dsh', C.check.labels.dsh, C.check.values.unknown, C.check.notes.dshMissing, 'unknown'));
       if (hostRes.kind === 'connected' && valid(hostRes.data)) results.push(R('host', C.check.labels.host, hostRes.data.writable ? C.check.values.hostOk : C.check.values.hostRead, C.check.notes.hostOk, 'ok'));

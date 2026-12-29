@@ -1,4 +1,4 @@
-// DEV-116 · 1.0.0 explicit user-enabled event automation (ONLY inbox notifications + pending-confirmation drafts).
+// DEV-116 · 1.0.1 explicit user-enabled event automation (ONLY inbox notifications + pending-confirmation drafts).
 // No model calls, no network, no auto message/send, no project writes, no shell responses, no time/period schedules.
 import fs from 'node:fs';
 import path from 'node:path';

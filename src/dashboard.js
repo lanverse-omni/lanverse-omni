@@ -30,7 +30,7 @@ function reconcilePreferences(data, candidate) {
   };
 }
 
-const OMNI_UI_VERSION = '1.0.0';
+const OMNI_UI_VERSION = '1.0.1';
 function createDashboard(React, ReactDOM) {
   const { createElement:h, useState, useEffect, useRef, useId } = React;
   const id='@lanverse/dsh-omni', slot='plugins.bundle.config', ns='lanverse-omni';

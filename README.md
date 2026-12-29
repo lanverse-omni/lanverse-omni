@@ -2,7 +2,7 @@
 
 **A local-first companion and workbench plugin for [DeepSeek Harness](https://github.com/deepseek-ai).**
 
-Version 1.0.0 · DSH 0.4.0-rc.1 (tested) · MIT
+Version 1.0.1 · DSH 0.4.0-rc.2 (tested) · MIT
 
 [GitHub repository](https://github.com/lanverse-omni/lanverse-omni) · [Issues](https://github.com/lanverse-omni/lanverse-omni/issues)
 
@@ -25,13 +25,13 @@ All screenshots use a synthetic demo workspace and contain no personal data.
 
 ## Installation
 
-Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.1** (the version tested for this release). The plugin ships prebuilt JavaScript and has no install-time build scripts.
+Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.2** (the version tested for this release). The plugin ships prebuilt JavaScript and has no install-time build scripts.
 
-- **DSH plugin manager (recommended):** open **Plugins → Plugin manager / Plugin market** in DeepSeek Harness Desktop or Web, choose install from package/registry, and enter `@lanverse/dsh-omni@1.0.0`. Enable/apply the plugin, then refresh the page if needed.
+- **DSH plugin manager (recommended):** open **Plugins → Plugin manager / Plugin market** in DeepSeek Harness Desktop or Web, choose install from package/registry, and enter `@lanverse/dsh-omni@1.0.1`. Enable/apply the plugin, then refresh the page if needed.
 - **DSH CLI:** install into the profile you use. Replace `web` with `desktop` or your profile name as appropriate:
 
   ```sh
-  dsh plugin --profile web add @lanverse/dsh-omni@1.0.0
+  dsh plugin --profile web add @lanverse/dsh-omni@1.0.1
   ```
 
   To install a downloaded prebuilt tarball instead, pass its local path:
@@ -44,9 +44,9 @@ Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.1** (the version t
 
 The plugin is enabled as part of the profile bundle listed in your DSH profile. After installing, open **Lanverse Omni** from the sidebar. No account, API key, or external service is required for the local features.
 
-## What is included in 1.0.0
+## What is included in 1.0.1
 
-1.0.0 is the first public stable release. It consolidates the capabilities developed across the embedded-page redesign and the 0.36–0.40 feature line:
+1.0.1 is the current stable maintenance release (the first public stable release was 1.0.0). It consolidates the capabilities developed across the embedded-page redesign and the 0.36–0.40 feature line:
 
 - **Website-like embedded page:** overview with eight capability cards, grouped filters, accessible detail dialogs, real read-only self-check, display preferences, memory panel, backup dialog, workshop/worklog entry points, and safety notes. Responsive from wide desktop to 390px mobile with light and dark themes.
 - **Lanlan companion and usage awareness:** a pane-anchored blue-white whale shows brief local usage/balance reports; it stays inside the official main conversation pane, avoids the composer, and hides its floating menu/bubbles on narrow screens (≤600px). Official account balance is read-only; CNY cost estimates come from public pricing and are clearly marked when unknown or stale.
@@ -77,7 +77,7 @@ Lanverse Omni is local-first. It has no telemetry, analytics, advertising, or pl
 - **Memory and continuity can be incomplete:** extraction is deterministic heuristic rules, not a semantic model. They may miss items. They store compact records and source references, not full raw transcripts. Review and correct them; you can mark a project record stale or forget it with confirmation.
 - **Project continuity card:** it is only a suggestion/reference surface and never sends a prompt automatically. Copying a next step does not submit it.
 - **Public preview / history:** keyword search is literal keyword search, not semantic search; the first search may build a local index. Hidden reasoning, secrets, and tool noise are filtered, but review results before relying on them.
-- **Platform:** DSH 0.4.0-rc.1 on macOS was used for release validation. The optional Apple Vision OCR adapter requires macOS; the core UI and local features are Node.js code. The package declares a broader DSH engine range, but this release is only verified against 0.4.0-rc.1.
+- **Platform:** DSH 0.4.0-rc.2 on macOS was used for release validation. The optional Apple Vision OCR adapter requires macOS; the core UI and local features are Node.js code. The package declares a broader DSH engine range, but this release is only verified against 0.4.0-rc.2.
 - **No automatic upgrades or remote control:** installing the npm package does not grant remote access, and Omni does not modify official DeepSeek Harness source files or your account.
 
 ## Versioning
@@ -89,7 +89,7 @@ Version numbers use `x.y.z` with **no automatic reset of lower digits**:
 - **Major capability update (`x+1`, keeping `y.z` unchanged):** only a major update increments the first digit; the other two stay as they are. Example: `1.2.3 → 2.2.3`.
 - **The third digit is never reset to zero.** The update class (maintenance / capability / major) is assigned at planning and acceptance.
 
-Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. This first public release is `1.0.0`; the next development iteration after it is `1.0.1`.
+Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. The current release is `1.0.1` — the maintenance iteration after the first public release `1.0.0`.
 
 See [VERSIONING.md](VERSIONING.md) for the full rule. Please open an issue or pull request via [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) before contributing; changes should keep the rule above and include tests. Contributions that add a capability advance `y` while keeping `z` (for example `1.0.2 → 1.1.2`), fixes advance only `z`, and only a major capability update advances `x` while keeping `y.z` (for example `1.2.3 → 2.2.3`). The third digit is never reset to zero; update classes are assigned during planning and acceptance.
 
@@ -103,7 +103,7 @@ Lanverse Omni is released under the **MIT License**; see [LICENSE](LICENSE). Bun
 
 **面向 [DeepSeek Harness](https://github.com/deepseek-ai) 的本地优先陪伴与工作台插件。**
 
-版本 1.0.0 · 已实测 DSH 0.4.0-rc.1 · MIT
+版本 1.0.1 · 已实测 DSH 0.4.0-rc.2 · MIT
 
 [GitHub 仓库](https://github.com/lanverse-omni/lanverse-omni) · [问题反馈](https://github.com/lanverse-omni/lanverse-omni/issues)
 
@@ -115,13 +115,13 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 
 ## 安装
 
-要求：**DSH 0.4.0-rc.1** 的 DeepSeek Harness profile（本版本实测环境）。插件提供预构建 JavaScript，没有安装期构建脚本。
+要求：**DSH 0.4.0-rc.2** 的 DeepSeek Harness profile（本版本实测环境）。插件提供预构建 JavaScript，没有安装期构建脚本。
 
-- **DSH 插件管理器（推荐）：** 在 DeepSeek Harness Desktop 或 Web 中打开 **插件 → 插件管理器 / 插件市场**，选择按包名/注册表安装，输入 `@lanverse/dsh-omni@1.0.0`；启用并应用插件，必要时刷新页面。
+- **DSH 插件管理器（推荐）：** 在 DeepSeek Harness Desktop 或 Web 中打开 **插件 → 插件管理器 / 插件市场**，选择按包名/注册表安装，输入 `@lanverse/dsh-omni@1.0.1`；启用并应用插件，必要时刷新页面。
 - **DSH 命令行：** 安装到实际使用的 profile（把 `web` 换成 `desktop` 或你的 profile 名称）：
 
   ```sh
-  dsh plugin --profile web add @lanverse/dsh-omni@1.0.0
+  dsh plugin --profile web add @lanverse/dsh-omni@1.0.1
   ```
 
   安装已下载的预构建 tarball 时，传入本地路径：
@@ -134,9 +134,9 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 
 安装后从侧栏打开 **Lanverse Omni**。本地功能不需要账号、API Key 或外部服务。
 
-## 1.0.0 包含的能力
+## 1.0.1 包含的能力
 
-1.0.0 是首个公开稳定版，整合了内嵌页重设计与 0.36–0.40 能力线的成果：
+1.0.1 是当前稳定维护版（首个公开稳定版为 1.0.0），整合了内嵌页重设计与 0.36–0.40 能力线的成果：
 
 - **网页式内嵌首页：** 概览与八项能力卡、分组筛选、无障碍详情弹层、真实只读自检、显示偏好、记忆面板、备份弹窗、经验工坊/工作日志入口与安全说明；支持亮/暗主题与从宽屏到 390px 的响应式布局。
 - **澜澜陪伴与用量感知：** 蓝白小鲸鱼锚定在官方主对话窗格内，短暂汇报本地用量/余额；不越出主窗格、不遮输入框；≤600px 隐藏浮动菜单与气泡。官方余额只读；人民币估算来自公开价目，未知或过期待核价会明确标出。
@@ -167,7 +167,7 @@ Lanverse Omni 本地优先，无遥测、无统计、无广告，也没有插件
 - **记忆/连续性可能不完整：** 采用确定性启发式规则而非语义模型，可能漏记。只保存紧凑记录与来源引用，不保存完整原始转录。请审阅并纠正；可将项目记录标过时或确认遗忘。
 - **项目连续性卡只是参考：** 不会自动发送提示；复制下一步并不会提交它。
 - **历史检索：** 是字面关键词检索而非语义搜索；首次搜索可能建立本地索引。会过滤隐藏推理、秘密与工具噪声，但仍建议核对结果再依赖。
-- **平台：** 本版本在 macOS 的 DSH 0.4.0-rc.1 上完成发布验证；Apple Vision OCR 需要 macOS；核心界面和本地功能为 Node.js 代码。`engines.dsh` 声明了更宽的范围，但本版本仅实测 0.4.0-rc.1。
+- **平台：** 本版本在 macOS 的 DSH 0.4.0-rc.2 上完成发布验证；Apple Vision OCR 需要 macOS；核心界面和本地功能为 Node.js 代码。`engines.dsh` 声明了更宽的范围，但本版本仅实测 0.4.0-rc.2。
 - **无自动升级或远程控制：** 安装 npm 包不会授予远程访问；Omni 不修改官方 DeepSeek Harness 源码或你的账户。
 
 ## 版本规则
@@ -179,7 +179,7 @@ Lanverse Omni 本地优先，无遥测、无统计、无广告，也没有插件
 - **特大能力更新（`x+1` 且保留 `y.z`）：** 只有重大更新才递增第一位，其余两位保留。例如 `1.2.3 → 2.2.3`。
 - **第三位永不归零。** 小修/能力/重大由规划验收时标注。
 
-Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。本次首次公开发布统一为 `1.0.0`；首次发布后的下一开发迭代为 `1.0.1`。
+Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。当前版本为 `1.0.1`（首个公开发布为 `1.0.0`，其后维护迭代为 `1.0.1`）。
 
 详见 [VERSIONING.md](VERSIONING.md)。贡献前请先通过 [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) 讨论；改动应遵守上述规则并附带测试。新增能力只让第二位加 1 且第三位保持不归零（如 `1.0.2 → 1.1.2`，后续修复 `1.1.2 → 1.1.3`，再加能力 `1.1.3 → 1.2.3`）；只有特大能力更新才第一位加 1、其余两位保留（如 `1.2.3 → 2.2.3`）；第三位永不归零。更新类别由规划验收时标注。
 
