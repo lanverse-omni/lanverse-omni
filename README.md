@@ -4,7 +4,7 @@
 
 Version 1.0.1 · DSH 0.4.0-rc.2 (tested) · MIT
 
-[GitHub repository](https://github.com/lanverse-omni/lanverse-omni) · [Issues](https://github.com/lanverse-omni/lanverse-omni/issues)
+[GitHub repository](https://github.com/lanverse-omni/lanverse-omni) · [Issues](https://github.com/lanverse-omni/lanverse-omni/issues) · [awesome-dsh-plugin listing](https://awesome-dsh-plugin.com/p/lanverse-omni/lanverse-omni/)
 
 Lanverse Omni is an independent community plugin, not an official DeepSeek product. It adds a website-like control page, a small pane-anchored whale companion, and local tools for usage awareness, project memory, restore points, and event notifications inside DeepSeek Harness.
 
@@ -23,11 +23,26 @@ Lanverse Omni is an independent community plugin, not an official DeepSeek produ
 
 All screenshots use a synthetic demo workspace and contain no personal data.
 
+## Share poster
+
+Ready-to-share launch posters (3:4 and 1:1, PNG plus editable SVG):
+
+- [3:4 poster (PNG)](docs/screenshots/share/lanverse-omni-group-poster.png) · [editable SVG](docs/screenshots/share/lanverse-omni-group-poster.svg)
+- [1:1 square (PNG)](docs/screenshots/share/lanverse-omni-group-square.png) · [editable SVG](docs/screenshots/share/lanverse-omni-group-square.svg)
+
+The posters use the synthetic demo workspace and contain no personal data. Their QR code points to this repository. The index URL printed on the poster is the self-maintained third-party source described under [Installation](#installation).
+
 ## Installation
 
 Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.2** (the version tested for this release). The plugin ships prebuilt JavaScript and has no install-time build scripts.
 
-- **DSH plugin manager (recommended):** open **Plugins → Plugin manager / Plugin market** in DeepSeek Harness Desktop or Web, choose install from package/registry, and enter `@lanverse/dsh-omni@1.0.1`. Enable/apply the plugin, then refresh the page if needed.
+- **DSH Discover (recommended):**
+  1. In DeepSeek Harness, open **Plugins → Discover**. If the **Discover** tab is not visible, open **Plugins → Experimental** and enable **Custom plugin index** first.
+  2. Click **Add index source** and paste `https://raw.githubusercontent.com/lanverse-omni/dsh-plugin-index/main/index.json`.
+  3. Search for **Lanverse Omni** and install **1.0.1**.
+
+  This index is maintained by the Lanverse Omni project in DSH's official index format. It is a third-party index source, not a DeepSeek built-in or official store; DSH validates the format but does not endorse the plugin. You only need to add the source once. The index installs the npm package `@lanverse/dsh-omni@1.0.1`.
+- **Direct package install:** in DeepSeek Harness's plugin manager / plugin market, choose install from package/registry and enter `@lanverse/dsh-omni@1.0.1`; enable/apply it, then refresh the page if needed.
 - **DSH CLI:** install into the profile you use. Replace `web` with `desktop` or your profile name as appropriate:
 
   ```sh
@@ -105,7 +120,7 @@ Lanverse Omni is released under the **MIT License**; see [LICENSE](LICENSE). Bun
 
 版本 1.0.1 · 已实测 DSH 0.4.0-rc.2 · MIT
 
-[GitHub 仓库](https://github.com/lanverse-omni/lanverse-omni) · [问题反馈](https://github.com/lanverse-omni/lanverse-omni/issues)
+[GitHub 仓库](https://github.com/lanverse-omni/lanverse-omni) · [问题反馈](https://github.com/lanverse-omni/lanverse-omni/issues) · [awesome-dsh-plugin 收录页](https://awesome-dsh-plugin.com/p/lanverse-omni/lanverse-omni/)
 
 Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 DeepSeek Harness 内提供网页式的控制首页、锚定在对话主窗格内的小鲸鱼陪伴层，以及用量、项目记忆、文件恢复点和事件通知等本地工具。
 
@@ -113,11 +128,26 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 
 见上方英文部分的 8 张截图；全部来自合成演示工作区，不含个人数据。截图清单位于 `screenshots.json`，文件位于 `docs/screenshots/`。
 
+## 分享海报
+
+可直接转发到群里的宣传海报（3:4 与 1:1，PNG 及可编辑 SVG）：
+
+- [3:4 竖版海报（PNG）](docs/screenshots/share/lanverse-omni-group-poster.png) · [可编辑 SVG](docs/screenshots/share/lanverse-omni-group-poster.svg)
+- [1:1 方形分享版（PNG）](docs/screenshots/share/lanverse-omni-group-square.png) · [可编辑 SVG](docs/screenshots/share/lanverse-omni-group-square.svg)
+
+海报使用合成演示工作区，不含个人数据；二维码指向本仓库。海报上的索引地址即下文安装步骤中由项目自行维护的第三方索引源。
+
 ## 安装
 
 要求：**DSH 0.4.0-rc.2** 的 DeepSeek Harness profile（本版本实测环境）。插件提供预构建 JavaScript，没有安装期构建脚本。
 
-- **DSH 插件管理器（推荐）：** 在 DeepSeek Harness Desktop 或 Web 中打开 **插件 → 插件管理器 / 插件市场**，选择按包名/注册表安装，输入 `@lanverse/dsh-omni@1.0.1`；启用并应用插件，必要时刷新页面。
+- **DSH「发现」页（推荐）：**
+  1. 在 DeepSeek Harness 中打开 **插件 → 发现**；如果没有「发现」标签，先在 **插件 → 实验性** 中打开「自定义插件索引」。
+  2. 点「添加索引源」，粘贴 `https://raw.githubusercontent.com/lanverse-omni/dsh-plugin-index/main/index.json`。
+  3. 搜索 **Lanverse Omni**，安装 **1.0.1**。
+
+  该索引由 Lanverse Omni 项目按 DSH 官方索引格式自行维护，是第三方索引源，不是 DeepSeek 官方内置商店；DSH 只校验格式，不代表官方背书。索引源只需添加一次，安装的仍是 npm 包 `@lanverse/dsh-omni@1.0.1`。
+- **直接按包名安装：** 在 DeepSeek Harness 的插件管理器 / 插件市场中按包名/注册表安装 `@lanverse/dsh-omni@1.0.1`；启用并应用插件，必要时刷新页面。
 - **DSH 命令行：** 安装到实际使用的 profile（把 `web` 换成 `desktop` 或你的 profile 名称）：
 
   ```sh
