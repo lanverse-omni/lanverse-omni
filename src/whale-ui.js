@@ -196,7 +196,7 @@ function useOmniWhalePane(React, viewport) {
   const [pane, setPane] = React.useState(() => readOmniWhalePane(viewport));
   React.useEffect(() => {
     if (typeof window === "undefined") return undefined;
-    let raf = 0, timer = null, observer = null, bound = [];
+    let raf = 0, timer = null, observer = null, mo = null, bound = [];
     const commit = () => { const next = readOmniWhalePane(viewport); setPane(prev => sameOmniWhalePane(prev, next) ? prev : next); return next; };
     const schedule = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; commit(); bind(); }); };
     const bind = () => {
@@ -213,10 +213,10 @@ function useOmniWhalePane(React, viewport) {
     const onWin = () => schedule();
     window.addEventListener("resize", onWin); window.addEventListener("orientationchange", onWin);
     document.addEventListener("visibilitychange", onWin);
-    try { if (typeof MutationObserver === "function") { const root = document.querySelector('[class*="_frame"]') || document.body; const mo = new MutationObserver(() => schedule()); if (root) mo.observe(root, { attributes: true, attributeFilter: ["style", "class", "hidden"], subtree: false }); } } catch (_) {}
+    try { if (typeof MutationObserver === "function") { const root = document.querySelector('[class*="_frame"]') || document.body; mo = new MutationObserver(() => schedule()); if (root) mo.observe(root, { attributes: true, attributeFilter: ["style", "class", "hidden"], subtree: false }); } } catch (_) {}
     commit(); bind();
     timer = setInterval(() => { const next = commit(); if (!sameOmniWhalePane(next, readOmniWhalePane(viewport))) schedule(); bind(); }, 500);
-    return () => { clearInterval(timer); if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", onWin); window.removeEventListener("orientationchange", onWin); document.removeEventListener("visibilitychange", onWin); try { observer?.disconnect(); } catch (_) {} };
+    return () => { clearInterval(timer); if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", onWin); window.removeEventListener("orientationchange", onWin); document.removeEventListener("visibilitychange", onWin); try { observer?.disconnect(); } catch (_) {} try { mo?.disconnect(); } catch (_) {} };
   }, [viewport.w, viewport.h]);
   return pane;
 }
@@ -350,7 +350,7 @@ function omniWhaleBalanceArtPath(panelWidth) {
 }
 const OMNI_WHALE_GLASS_VIEW_PAD = 40;
 
-const OMNI_WHALE_PANE_CSS = "\n/* DEV-113: overlay is exactly the main conversation pane, not the window; pet absolute inside it. */\n.lv-wh-root[data-wh-pane-anchored=\"true\"]{position:fixed!important;inset:auto!important;left:var(--wh-pane-left,0px)!important;top:var(--wh-pane-top,0px)!important;width:var(--wh-pane-w,100vw)!important;height:var(--wh-pane-h,100vh)!important;right:auto!important;bottom:auto!important;overflow:visible!important}\n.lv-wh-root[data-wh-pane-anchored=\"true\"] .lv-wh-pet{position:absolute!important}\n.lv-wh-root[data-wh-layout-mode=\"pane-compact\"] .lv-wh-balance{display:none!important}\n.lv-wh-pet[data-anchor-x=\"r\"] .lv-wh-menu{right:0!important}\n.lv-wh-pet[data-anchor-x=\"l\"] .lv-wh-menu{left:0!important}\n.lv-wh-root .lv-wh-menu{max-width:calc(var(--wh-pane-width,232px) - 8px)!important;box-sizing:border-box!important}\n.lv-wh-pet .lv-wh-bubble-wrap{max-width:calc(var(--wh-pane-width,188px) - 8px)!important}\n.lv-wh-pet[data-wh-menu-side='left'] .lv-wh-menu{left:auto!important;right:calc(100% + 10px)!important;top:auto!important;bottom:0!important;animation:none!important}\n.lv-wh-pet[data-wh-menu-side='right'] .lv-wh-menu{right:auto!important;left:calc(100% + 10px)!important;top:auto!important;bottom:0!important;animation:none!important}\n@media(max-width:600px){.lv-wh-root .lv-wh-menu,.lv-wh-root .lv-wh-balance,.lv-wh-root .lv-wh-bubble-wrap{display:none!important}}";
+const OMNI_WHALE_PANE_CSS = "\n/* DEV-113: overlay is exactly the main conversation pane, not the window; pet absolute inside it. */\n.lv-wh-root[data-wh-pane-anchored=\"true\"]{position:fixed!important;inset:auto!important;left:var(--wh-pane-left,0px)!important;top:var(--wh-pane-top,0px)!important;width:var(--wh-pane-w,100vw)!important;height:var(--wh-pane-h,100vh)!important;right:auto!important;bottom:auto!important;overflow:visible!important}\n.lv-wh-root[data-wh-pane-anchored=\"true\"] .lv-wh-pet{position:absolute!important}\n.lv-wh-root[data-wh-layout-mode=\"pane-compact\"] .lv-wh-balance{display:none!important}\n.lv-wh-pet[data-anchor-x=\"r\"] .lv-wh-menu{right:0!important}\n.lv-wh-pet[data-anchor-x=\"l\"] .lv-wh-menu{left:0!important}\n.lv-wh-root .lv-wh-menu{max-width:calc(var(--wh-pane-width,232px) - 8px)!important;box-sizing:border-box!important}\n.lv-wh-pet .lv-wh-bubble-wrap{max-width:calc(var(--wh-pane-width,188px) - 8px)!important}\n.lv-wh-pet[data-wh-menu-side='left'] .lv-wh-menu{left:auto!important;right:calc(100% + 10px)!important;top:auto!important;bottom:0!important;animation:none!important}\n.lv-wh-pet[data-wh-menu-side='right'] .lv-wh-menu{right:auto!important;left:calc(100% + 10px)!important;top:auto!important;bottom:0!important;animation:none!important}\n@media(max-width:600px){.lv-wh-root .lv-wh-balance,.lv-wh-root .lv-wh-bubble-wrap{display:none!important}.lv-wh-root .lv-wh-menu{width:min(228px,calc(var(--wh-pane-width,228px) - 8px))!important;max-width:calc(var(--wh-pane-width,228px) - 8px)!important}}";
 function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = omniWhalePreferences) {
   const h = React.createElement;
   const ORDER = 48, ID = "lanverse-omni-whale", SLOT = "shell.overlay";
@@ -382,7 +382,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     const rootRef = React.useRef(null), petRef = React.useRef(null), whaleBtnRef = React.useRef(null), menuRef = React.useRef(null), canvasRef = React.useRef(null);
     const schedulerRef = React.useRef(null), gestureRef = React.useRef(null), dragPosRef = React.useRef(null), longPressRef = React.useRef(null), suppressTimerRef = React.useRef(null);
     const suppressClickRef = React.useRef(false), longPressFiredRef = React.useRef(false), tickRef = React.useRef(-1), obstacleSigRef = React.useRef(""), rigRef = React.useRef(null), rigKindRef = React.useRef("loading"), reportingRef = React.useRef(false), talkTimerRef = React.useRef(null), reducedRef = React.useRef(false), pageVisibleRef = React.useRef(true);
-    const handledConsumptionRef = React.useRef(null), ackedConsumptionRef = React.useRef(null), openRef = React.useRef(false), shownReportRef = React.useRef(null), balanceEnabledRef = React.useRef(true), prefsRef = React.useRef(prefSnapshot), langRef = React.useRef(lang);
+    const handledConsumptionRef = React.useRef(null), ackedConsumptionRef = React.useRef(null), openRef = React.useRef(false), shownReportRef = React.useRef(null), balanceEnabledRef = React.useRef(true), prefsRef = React.useRef(prefSnapshot), langRef = React.useRef(lang), suppressedRef = React.useRef(false);
     const onIdleRef = React.useRef(null), onAutoHideRef = React.useRef(null);
     prefsRef.current = prefSnapshot; langRef.current = lang; shownReportRef.current = shownReport; ackedConsumptionRef.current = ackedConsumption;
     reducedRef.current = reduced; pageVisibleRef.current = pageVisible;
@@ -401,6 +401,8 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     })() : computeOmniWhaleLayout(vp, prefSnapshot, obstacles);
     const hideFloatPanels = (Number(viewport?.w)||0) <= 600;
     const panelAllowed = !paneCompact;
+    const reportsSuppressed = hideFloatPanels || paneCompact;
+    suppressedRef.current = reportsSuppressed;
     void layoutEpoch;
     const size = layout.width, petHeight = layout.height, insets = layout.insets;
     const balanceEnabled = balancePolicy?.enabled !== false;
@@ -420,6 +422,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     const hold = hover || focusWithin || menuOpen || dragging;
 
     function showReport(next) {
+      if (suppressedRef.current) return false;
       if (!next || !omniWhaleReportReady(next) || (next.kind === "balance" && !balanceEnabledRef.current)) return false;
       const prev = shownReportRef.current;
       if (prev && prev.kind === "usage" && prev.consumptionId && prev.consumptionId !== next.consumptionId) ackConsumption(prev.consumptionId);
@@ -480,7 +483,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
 
     onIdleRef.current = function () {
       const prefs = prefsRef.current;
-      if (prefs.paused || !pageVisibleRef.current) { schedulerRef.current?.setBubble(false); return; }
+      if (prefs.paused || !pageVisibleRef.current || suppressedRef.current) { schedulerRef.current?.setBubble(false); return; }
       const nextTick = tickRef.current + 1;
       const snap = bridge.getSnapshot();
       const candidate = buildOmniWhaleReport({ ...snap, balance: balanceEnabledRef.current ? snap.balance : null }, { lang: langRef.current, tick: nextTick, acknowledgedConsumption: ackedConsumptionRef.current });
@@ -490,6 +493,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
       if (!showReport(candidate[0])) schedulerRef.current?.setBubble(false);
     };
     onAutoHideRef.current = function () {
+      if (suppressedRef.current) { schedulerRef.current?.setBubble(false); return; }
       const cur = shownReportRef.current;
       if (cur && cur.kind === "usage" && cur.consumptionId) ackConsumption(cur.consumptionId);
       shownReportRef.current = null; setShownReport(null); openRef.current = false;
@@ -507,7 +511,16 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
       if (prefStore.getSnapshot().paused) sched.dismiss();
       return () => { sched.dispose(); schedulerRef.current = null; };
     }, []);
-    React.useEffect(() => { if (hideFloatPanels && menuOpen) setMenuOpen(false); }, [hideFloatPanels, menuOpen]);
+    // Narrow/compact layouts hide the report surface: clear any on-stage report synchronously (before paint) without acking it,
+    // so the old open expression is false for every effect and the one-shot consumption can return when space is available again.
+    React.useLayoutEffect(() => {
+      if (!reportsSuppressed) return;
+      schedulerRef.current?.setBubble(false);
+      const cur = shownReportRef.current;
+      if (!cur) return;
+      if (cur.kind === "usage" && cur.consumptionId && handledConsumptionRef.current === cur.consumptionId) handledConsumptionRef.current = null;
+      shownReportRef.current = null; openRef.current = false; setShownReport(null);
+    }, [reportsSuppressed]);
     function readVisibleSafe() { try { return typeof document === "undefined" || document.visibilityState !== "hidden"; } catch (_) { return true; } }
     function readReducedSafe() { try { return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_) { return false; } }
 
@@ -563,7 +576,8 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     React.useEffect(() => {
       const sched = schedulerRef.current; if (!sched) return;
       sched.setAllowed(pageVisible);
-    }, [pageVisible]);
+      if (!pageVisible || reportsSuppressed) sched.setAllowed(false);
+    }, [pageVisible, reportsSuppressed]);
     React.useEffect(() => {
       schedulerRef.current?.setHold(hover || focusWithin || menuOpen || dragging);
     }, [hover, focusWithin, menuOpen, dragging]);
@@ -590,14 +604,16 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     React.useEffect(() => {
       const event = bridgeSnapshot.consumption;
       if (!event || handledConsumptionRef.current === event.id) return;
-      handledConsumptionRef.current = event.id;
-      if (prefSnapshot.paused || !pageVisible || !omniWhaleUsageBadge(event, lang)) { ackConsumption(event.id); return; }
+      // Narrow/compact layouts hide the report surface: keep the one-shot consumption pending, never ack it unseen.
+      if (suppressedRef.current) return;
+      if (prefSnapshot.paused || !pageVisible || !omniWhaleUsageBadge(event, lang)) { handledConsumptionRef.current = event.id; ackConsumption(event.id); return; }
       const one = buildOmniWhaleReport({ consumption: event }, { lang, tick: 0, acknowledgedConsumption: null })[0];
-      if (!omniWhaleReportReady(one)) { ackConsumption(event.id); return; }
+      if (!omniWhaleReportReady(one)) { handledConsumptionRef.current = event.id; ackConsumption(event.id); return; }
       // A real turn ending immediately puts this turn's complete token report on the same transient comic bubble (never a second bubble, never an empty shell).
       setMenuOpen(false);
       showReport(one);
-    }, [bridgeSnapshot.consumption, prefSnapshot.paused, pageVisible]);
+      handledConsumptionRef.current = event.id;
+    }, [bridgeSnapshot.consumption, prefSnapshot.paused, pageVisible, reportsSuppressed]);
     React.useEffect(() => {
       if (!menuOpen) return undefined;
       queueMicrotask(() => { try { const first = menuRef.current?.querySelector("button"); first?.focus(); } catch (_) {} });
@@ -726,7 +742,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
         h("span", { className: "lv-wh-mote m1", "aria-hidden": true }), h("span", { className: "lv-wh-mote m2", "aria-hidden": true }), h("span", { className: "lv-wh-mote m3", "aria-hidden": true }),
         open ? h("span", { key: pulse, className: "lv-wh-ripple", "aria-hidden": true }) : null
       );
-      const menu = (menuOpen && !hideFloatPanels) ? h("div", { ref: menuRef, id: menuId, className: "lv-wh-menu", role: "menu", "aria-label": text.title, "data-lv-wh-menu": "true" },
+      const menu = menuOpen ? h("div", { ref: menuRef, id: menuId, className: "lv-wh-menu", role: "menu", "aria-label": text.title, "data-lv-wh-menu": "true" },
         h("div", { className: "lv-wh-menu-head", role: "presentation" },
           h("span", { className: "lv-wh-menu-head-mark", "aria-hidden": true }, h(OmniWhaleGlyph, { h, name: "whale" })),
           h("span", { className: "lv-wh-menu-title" }, h("strong", null, text.title), h("small", null, prefSnapshot.paused ? text.autoOff : text.autoOn))),
@@ -768,7 +784,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
       content = pet;
     }
     const root = h("div", {
-      ref: rootRef, className: "lv-wh-root", "data-lv-wh-root": "true", "data-wh-pane-anchored": "true", "data-wh-pane-left": pane.left, "data-wh-pane-top": pane.top, "data-wh-pane-width": pane.w, "data-wh-pane-height": pane.h, "data-wh-pane-found": pane.found ? "true" : "false", "data-wh-layout-mode": layout.mode, style: { "--wh-pane-left": pane.left + "px", "--wh-pane-top": pane.top + "px", "--wh-pane-w": pane.w + "px", "--wh-pane-h": pane.h + "px", "--wh-pane-width": vp.w + "px" }, "data-wh-theme": theme, "data-wh-paused": prefSnapshot.paused ? "true" : "false", "data-wh-resident": "true", "data-wh-balance-enabled": balanceEnabled ? "true" : "false", "data-wh-balance-state": balanceEnabled ? balanceView.status : "disabled", "data-wh-reduced": reduced ? "true" : "false", "data-wh-open": activePanel ? "true" : "false", "data-wh-report-open": activePanel ? "true" : "false", "data-wh-panel-topic": panelTopic, "data-wh-usage-font": tokenLayout ? tokenLayout.numberFont : undefined, "data-wh-hover": hover ? "true" : "false", "data-wh-focus": focusWithin ? "true" : "false", "data-wh-menu": menuOpen ? "true" : "false", "data-wh-dragging": dragging ? "true" : "false", "data-wh-lang": zh ? "zh" : "en", "data-wh-version": "1.0.1", "data-wh-rig": rigStatus, "data-wh-rig-kind": rigKindRef.current, "data-wh-viewport": viewport.w + "x" + viewport.h, "data-wh-pane": pane.w + "x" + pane.h,
+      ref: rootRef, className: "lv-wh-root", "data-lv-wh-root": "true", "data-wh-pane-anchored": "true", "data-wh-pane-left": pane.left, "data-wh-pane-top": pane.top, "data-wh-pane-width": pane.w, "data-wh-pane-height": pane.h, "data-wh-pane-found": pane.found ? "true" : "false", "data-wh-layout-mode": layout.mode, style: { "--wh-pane-left": pane.left + "px", "--wh-pane-top": pane.top + "px", "--wh-pane-w": pane.w + "px", "--wh-pane-h": pane.h + "px", "--wh-pane-width": vp.w + "px" }, "data-wh-theme": theme, "data-wh-paused": prefSnapshot.paused ? "true" : "false", "data-wh-resident": "true", "data-wh-balance-enabled": balanceEnabled ? "true" : "false", "data-wh-balance-state": balanceEnabled ? balanceView.status : "disabled", "data-wh-reduced": reduced ? "true" : "false", "data-wh-open": activePanel ? "true" : "false", "data-wh-report-open": activePanel ? "true" : "false", "data-wh-panel-topic": panelTopic, "data-wh-usage-font": tokenLayout ? tokenLayout.numberFont : undefined, "data-wh-hover": hover ? "true" : "false", "data-wh-focus": focusWithin ? "true" : "false", "data-wh-menu": menuOpen ? "true" : "false", "data-wh-dragging": dragging ? "true" : "false", "data-wh-lang": zh ? "zh" : "en", "data-wh-version": "1.0.2", "data-wh-rig": rigStatus, "data-wh-rig-kind": rigKindRef.current, "data-wh-viewport": viewport.w + "x" + viewport.h, "data-wh-pane": pane.w + "x" + pane.h,
       onPointerEnter: event => { if (!event.pointerType || event.pointerType === "mouse" || event.pointerType === "pen") setHover(true); },
       onPointerLeave: () => setHover(false),
       onFocusCapture: () => setFocusWithin(true),
@@ -814,7 +830,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     return setup();
   }
   return {
-    mount, bridge, preferences: prefStore, getDiagnostics: () => ({ ...diagnostics, art: diagnostics.art || (omniWhaleRigBase() ? "lanlan-rig" : "placeholder"), states: ["lanlan-v2"], rig: diagnostics.rig || "not-mounted", version: "1.0.1" }),
+    mount, bridge, preferences: prefStore, getDiagnostics: () => ({ ...diagnostics, art: diagnostics.art || (omniWhaleRigBase() ? "lanlan-rig" : "placeholder"), states: ["lanlan-v2"], rig: diagnostics.rig || "not-mounted", version: "1.0.2" }),
     id: ID, slot: SLOT, order: ORDER, originalCss: OMNI_WHALE_CSS, deriveQueue: buildOmniWhaleQueue, describeUsage: omniWhaleDescribeUsage,
     settlements: { key: OMNI_USAGE_SETTLEMENT_KEY, schema: OMNI_USAGE_SETTLEMENT_SCHEMA, read: omniUsageSettlementsRead, save: omniUsageSettlementSave, clear: omniUsageSettlementClear, replayEvent: omniUsageSettlementEvent, describe: (record, lang) => { const event = omniUsageSettlementEvent(record); return event ? omniWhaleUsageBadge(event, lang || "zh") : null; } },
   };

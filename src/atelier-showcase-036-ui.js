@@ -54,7 +54,7 @@ function createGlassAtelier036(React, ReactDOM) {
     const en = Boolean(lang) && String(lang).toLowerCase().startsWith('en');
     const C = OMNI036_CONTENT[en ? 'en' : 'zh'];
     const NAV = [C.nav[0], C.nav[1], ['om36-workbench', en ? 'Workbench' : '工作台'], C.nav[2], C.nav[3]];
-    const VER = typeof OMNI_UI_VERSION !== 'undefined' ? OMNI_UI_VERSION : '1.0.1';
+    const VER = typeof OMNI_UI_VERSION !== 'undefined' ? OMNI_UI_VERSION : '1.0.2';
     const [settings, setSettings] = useState({ kind: 'loading' });
     const [draft, setDraft] = useState(null);
     const [feedback, setFeedback] = useState('');

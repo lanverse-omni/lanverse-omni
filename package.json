@@ -1,6 +1,6 @@
 {
   "name": "@lanverse/dsh-omni",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Lanverse Omni — local-first companion and workbench plugin for DeepSeek Harness: embedded dashboard, project continuity, file restore points, event center, local memory and usage awareness. Compatible with DSH 0.4.0-rc.2.",
   "license": "MIT",
   "private": false,

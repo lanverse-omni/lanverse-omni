@@ -55,18 +55,90 @@ function createOmniWorkbench(React){
  // ---------------- Checkpoints tab ----------------
  function CheckpointsTab({sessionId,workspaceId,workspaceTitle,request,en,busy,setBusy}){
   const [status,setStatus]=useState(null),[snaps,setSnaps]=useState([]),[load,setLoad]=useState({state:'loading',error:null}),[notice,setNotice]=useState(null),[error,setError]=useState(null),[confirmCreate,setConfirmCreate]=useState(false),[selectedId,setSelectedId]=useState(null),[diff,setDiff]=useState(null),[diffError,setDiffError]=useState(null),[diffLoading,setDiffLoading]=useState(false),[selected,setSelected]=useState([]),[preview,setPreview]=useState(null),[confirmRestore,setConfirmRestore]=useState(false),[restoreResult,setRestoreResult]=useState(null),[confirmDelete,setConfirmDelete]=useState(null),[undoPreview,setUndoPreview]=useState(null),[undoConfirm,setUndoConfirm]=useState(false),[undoResult,setUndoResult]=useState(null);
-  const loadAll=async()=>{if(!sessionId||!workspaceId){setLoad({state:'error',error:en?'No workspace selected':'未选择工作区'});return;}const [st,ls]=await Promise.all([request('api/dsh-omni/file-checkpoint',{action:'status',session_id:sessionId}),request('api/dsh-omni/file-checkpoint',{action:'list',session_id:sessionId,workspaceId})]);if(st.ok&&st.data&&st.data.ok){setStatus(st.data);}else{setLoad({state:'error',error:errText(st,en)});return;}if(ls.ok&&ls.data&&ls.data.ok){setSnaps(Array.isArray(ls.data.snapshots)?ls.data.snapshots:[]);setLoad({state:'ready',error:null});}else{setLoad({state:'error',error:errText(ls,en)});}};
-  useEffect(()=>{let cancelled=false;(async()=>{setLoad({state:'loading',error:null});setDiff(null);setSelectedId(null);setPreview(null);setRestoreResult(null);setUndoPreview(null);setUndoResult(null);setConfirmDelete(null);setConfirmCreate(false);setNotice(null);setError(null);if(cancelled)return;await loadAll();})();return()=>{cancelled=true;};},[sessionId,workspaceId]);
+  const viewRef=useRef({sessionId,workspaceId}), reqRef=useRef({load:0,diff:0,action:0,loadAbort:null,diffAbort:null}), aliveRef=useRef(true);
+  viewRef.current={sessionId,workspaceId};
+  useEffect(()=>{aliveRef.current=true;return()=>{aliveRef.current=false;};},[]);
+  const sameView=view=>aliveRef.current&&viewRef.current.sessionId===view.sessionId&&viewRef.current.workspaceId===view.workspaceId;
+  const abortReads=()=>{const r=reqRef.current;r.load++;r.diff++;try{r.loadAbort?.abort();}catch(_){}try{r.diffAbort?.abort();}catch(_){}r.loadAbort=null;r.diffAbort=null;};
+  const loadAll=async(view=null)=>{
+    const vs=view&&view.sessionId!==undefined?view:{sessionId,workspaceId};
+    if(!vs.sessionId||!vs.workspaceId){setLoad({state:'error',error:en?'No workspace selected':'未选择工作区'});return false;}
+    const r=reqRef.current;const seq=++r.load;
+    try{r.loadAbort?.abort();}catch(_){}
+    const controller=typeof AbortController==='function'?new AbortController():null;r.loadAbort=controller;
+    const [st,ls]=await Promise.all([
+      request('api/dsh-omni/file-checkpoint',{action:'status',session_id:vs.sessionId,workspaceId:vs.workspaceId},controller?controller.signal:undefined),
+      request('api/dsh-omni/file-checkpoint',{action:'list',session_id:vs.sessionId,workspaceId:vs.workspaceId},controller?controller.signal:undefined)
+    ]);
+    if(r.load!==seq||!sameView(vs))return false;
+    if(r.loadAbort===controller)r.loadAbort=null;
+    if(st.ok&&st.data&&st.data.ok){setStatus(st.data);}else{setLoad({state:'error',error:errText(st,en)});return false;}
+    if(ls.ok&&ls.data&&ls.data.ok){setSnaps(Array.isArray(ls.data.snapshots)?ls.data.snapshots:[]);setLoad({state:'ready',error:null});return true;}
+    setLoad({state:'error',error:errText(ls,en)});return false;
+  };
+  const refreshDiff=async(view,checkpointId)=>{
+    if(!view||!checkpointId)return;
+    const r=reqRef.current;const seq=++r.diff;
+    try{r.diffAbort?.abort();}catch(_){}
+    const controller=typeof AbortController==='function'?new AbortController():null;r.diffAbort=controller;
+    try{
+      const d=await request('api/dsh-omni/file-checkpoint',{action:'diff',session_id:view.sessionId,workspaceId:view.workspaceId,checkpointId},controller?controller.signal:undefined);
+      if(r.diff!==seq||!sameView(view))return;
+      if(d.ok&&d.data&&d.data.ok)setDiff(d.data);
+    }finally{if(r.diffAbort===controller)r.diffAbort=null;}
+  };
+  useEffect(()=>{
+    abortReads();
+    reqRef.current.action++;
+    setStatus(null);setSnaps([]);setLoad({state:'loading',error:null});setDiff(null);setDiffError(null);setDiffLoading(false);setSelected([]);setSelectedId(null);setPreview(null);setConfirmRestore(false);setRestoreResult(null);setUndoPreview(null);setUndoConfirm(false);setUndoResult(null);setConfirmDelete(null);setConfirmCreate(false);setNotice(null);setError(null);
+    if(!sessionId||!workspaceId){setLoad({state:'error',error:en?'No workspace selected':'未选择工作区'});return undefined;}
+    void loadAll({sessionId,workspaceId});
+    return ()=>{abortReads();};
+  },[sessionId,workspaceId]);
   const afterError=r=>{setError(errText(r,en));setNotice(null);};
-  const create=async()=>{if(busy)return;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'create',session_id:sessionId,workspaceId});if(r.ok&&r.data&&r.data.ok){setConfirmCreate(false);const sid=r.data.snapshotId||r.data.snapshot?.snapshotId;setNotice((en?'Checkpoint created: ':'已创建恢复点：')+String(sid||'')+(en?' — project files untouched.':'；项目文件未改动。'));await loadAll();setSnaps(prev=>prev);}else afterError(r);}finally{setBusy(false);}};
-  const openDiff=async(snap)=>{setSelectedId(snap.snapshotId);setDiff(null);setDiffError(null);setPreview(null);setConfirmRestore(false);setSelected([]);setRestoreResult(null);setUndoPreview(null);setUndoResult(null);setError(null);setNotice(null);setDiffLoading(true);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'diff',session_id:sessionId,workspaceId,checkpointId:snap.snapshotId});if(r.ok&&r.data&&r.data.ok)setDiff(r.data);else setDiffError(errText(r,en));}finally{setDiffLoading(false);}};
+  const create=async()=>{if(busy)return;const view={sessionId,workspaceId};const seq=++reqRef.current.action;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'create',session_id:view.sessionId,workspaceId:view.workspaceId});if(!sameView(view)||reqRef.current.action!==seq)return;if(r.ok&&r.data&&r.data.ok){setConfirmCreate(false);const sid=r.data.snapshotId||r.data.snapshot?.snapshotId;setNotice((en?'Checkpoint created: ':'已创建恢复点：')+String(sid||'')+(en?' — project files untouched.':'；项目文件未改动。'));await loadAll(view);}else afterError(r);}finally{setBusy(false);}};
+  const openDiff=async(snap)=>{
+    const view={sessionId,workspaceId};const r=reqRef.current;const seq=++r.diff;
+    try{r.diffAbort?.abort();}catch(_){}
+    const controller=typeof AbortController==='function'?new AbortController():null;r.diffAbort=controller;
+    setSelectedId(snap.snapshotId);setDiff(null);setDiffError(null);setPreview(null);setConfirmRestore(false);setSelected([]);setRestoreResult(null);setUndoPreview(null);setUndoConfirm(false);setUndoResult(null);setError(null);setNotice(null);setDiffLoading(true);
+    try{
+      const d=await request('api/dsh-omni/file-checkpoint',{action:'diff',session_id:view.sessionId,workspaceId:view.workspaceId,checkpointId:snap.snapshotId},controller?controller.signal:undefined);
+      if(r.diff!==seq||!sameView(view))return;
+      if(r.diffAbort===controller)r.diffAbort=null;
+      if(d.ok&&d.data&&d.data.ok)setDiff(d.data);else setDiffError(errText(d,en));
+    }finally{if(r.diff===seq)setDiffLoading(false);}
+  };
   const togglePath=(p)=>{setSelected(prev=>prev.includes(p)?prev.filter(x=>x!==p):[...prev,p]);setPreview(null);setConfirmRestore(false);setRestoreResult(null);setUndoPreview(null);};
   const selectAll=()=>{if(!diff)return;setSelected([...new Set((diff.changes||[]).filter(c=>c.status==='modified'||c.status==='deleted').map(c=>c.path))]);setPreview(null);setConfirmRestore(false);};
-  const doPreview=async()=>{if(!selected.length||!selectedId||busy)return;setBusy(true);setError(null);setNotice(null);setRestoreResult(null);setUndoPreview(null);setUndoResult(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'previewRestore',session_id:sessionId,workspaceId,checkpointId:selectedId,paths:selected});if(r.ok&&r.data&&r.data.ok){setPreview(r.data);setConfirmRestore(false);}else{setPreview(null);afterError(r);}}finally{setBusy(false);}};
-  const doRestore=async()=>{if(!preview||confirmRestore!==true||busy)return;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'restore',session_id:sessionId,workspaceId,checkpointId:selectedId,previewId:preview.previewId,baselineHash:preview.baselineHash,paths:preview.selected.map(x=>x.path),confirm:true});if(r.ok&&r.data&&r.data.ok){setRestoreResult(r.data);setPreview(null);setConfirmRestore(false);setSelected([]);setNotice(en?'Restore complete; pre-restore safety point saved.':'恢复完成；已自动保存并校验恢复前安全点。');await loadAll();if(selectedId){try{const d=await request('api/dsh-omni/file-checkpoint',{action:'diff',session_id:sessionId,workspaceId,checkpointId:selectedId});if(d.ok&&d.data&&d.data.ok)setDiff(d.data);}catch(_){}}}else{afterError(r);setPreview(null);setConfirmRestore(false);await loadAll();if(selectedId){try{const d=await request('api/dsh-omni/file-checkpoint',{action:'diff',session_id:sessionId,workspaceId,checkpointId:selectedId});if(d.ok&&d.data&&d.data.ok)setDiff(d.data);}catch(_){}}}}finally{setBusy(false);}};
-  const doUndoPreview=async()=>{const safety=restoreResult&&restoreResult.safetyCheckpointId;if(!safety||busy)return;setBusy(true);setError(null);setNotice(null);setUndoPreview(null);setUndoConfirm(false);setUndoResult(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'previewRestore',session_id:sessionId,workspaceId,undoOf:safety});if(r.ok&&r.data&&r.data.ok){setUndoPreview(r.data);setUndoConfirm(false);}else afterError(r);}finally{setBusy(false);}};
-  const doUndo=async()=>{if(!undoPreview||!undoConfirm||busy)return;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'restore',session_id:sessionId,workspaceId,checkpointId:undoPreview.checkpointId,previewId:undoPreview.previewId,baselineHash:undoPreview.baselineHash,paths:undoPreview.selected.map(x=>x.path),confirm:true});if(r.ok&&r.data&&r.data.ok){setUndoResult(r.data);setUndoPreview(null);setUndoConfirm(false);setRestoreResult(null);setNotice(en?'Undo complete; only files/dirs from that restore were reverted.':'已撤销本次恢复；仅回退该次恢复涉及的文件与新建空目录。');await loadAll();if(selectedId){try{const d=await request('api/dsh-omni/file-checkpoint',{action:'diff',session_id:sessionId,workspaceId,checkpointId:selectedId});if(d.ok&&d.data&&d.data.ok)setDiff(d.data);}catch(_){}}}else{afterError(r);setUndoPreview(null);setUndoConfirm(false);}}finally{setBusy(false);}};
-  const remove=async(id)=>{if(busy)return;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'removeSnapshot',session_id:sessionId,workspaceId,checkpointId:id});if(r.ok&&r.data&&r.data.ok){setConfirmDelete(null);setNotice(en?'Checkpoint deleted; only the private repository was cleaned, project files untouched.':'已删除恢复点；只清理自有仓库，项目文件未改动。');if(selectedId===id){setSelectedId(null);setDiff(null);setPreview(null);setRestoreResult(null);setUndoPreview(null);}await loadAll();}else afterError(r);}finally{setBusy(false);}};
+  const doPreview=async()=>{if(!selected.length||!selectedId||busy)return;const view={sessionId,workspaceId};const seq=++reqRef.current.action;setBusy(true);setError(null);setNotice(null);setRestoreResult(null);setUndoPreview(null);setUndoResult(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'previewRestore',session_id:view.sessionId,workspaceId:view.workspaceId,checkpointId:selectedId,paths:selected});if(!sameView(view)||reqRef.current.action!==seq)return;if(r.ok&&r.data&&r.data.ok){setPreview(r.data);setConfirmRestore(false);}else{setPreview(null);afterError(r);}}finally{setBusy(false);}};
+  const doRestore=async()=>{
+    if(!preview||confirmRestore!==true||busy)return;
+    const view={sessionId,workspaceId};const seq=++reqRef.current.action;const checkpointId=selectedId;
+    setBusy(true);setError(null);setNotice(null);
+    try{
+      const r=await request('api/dsh-omni/file-checkpoint',{action:'restore',session_id:view.sessionId,workspaceId:view.workspaceId,checkpointId,previewId:preview.previewId,baselineHash:preview.baselineHash,paths:preview.selected.map(x=>x.path),confirm:true});
+      if(!sameView(view)||reqRef.current.action!==seq)return;
+      if(r.ok&&r.data&&r.data.ok){setRestoreResult(r.data);setPreview(null);setConfirmRestore(false);setSelected([]);setUndoConfirm(false);setNotice(en?'Restore complete; pre-restore safety point saved.':'恢复完成；已自动保存并校验恢复前安全点。');}
+      else{afterError(r);setPreview(null);setConfirmRestore(false);}
+      await loadAll(view);
+      if(!sameView(view)||reqRef.current.action!==seq)return;
+      if(checkpointId)await refreshDiff(view,checkpointId);
+    }finally{setBusy(false);}
+  };
+  const doUndoPreview=async()=>{const safety=restoreResult&&restoreResult.safetyCheckpointId;if(!safety||busy)return;const view={sessionId,workspaceId};const seq=++reqRef.current.action;setBusy(true);setError(null);setNotice(null);setUndoPreview(null);setUndoConfirm(false);setUndoResult(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'previewRestore',session_id:view.sessionId,workspaceId:view.workspaceId,undoOf:safety});if(!sameView(view)||reqRef.current.action!==seq)return;if(r.ok&&r.data&&r.data.ok){setUndoPreview(r.data);setUndoConfirm(false);}else afterError(r);}finally{setBusy(false);}};
+  const doUndo=async()=>{
+    if(!undoPreview||!undoConfirm||busy)return;
+    const view={sessionId,workspaceId};const seq=++reqRef.current.action;
+    setBusy(true);setError(null);setNotice(null);
+    try{
+      const r=await request('api/dsh-omni/file-checkpoint',{action:'restore',session_id:view.sessionId,workspaceId:view.workspaceId,checkpointId:undoPreview.checkpointId,previewId:undoPreview.previewId,baselineHash:undoPreview.baselineHash,paths:undoPreview.selected.map(x=>x.path),confirm:true});
+      if(!sameView(view)||reqRef.current.action!==seq)return;
+      if(r.ok&&r.data&&r.data.ok){setUndoResult(r.data);setUndoPreview(null);setUndoConfirm(false);setRestoreResult(null);setNotice(en?'Undo complete; only files/dirs from that restore were reverted.':'已撤销本次恢复；仅回退该次恢复涉及的文件与新建空目录。');await loadAll(view);if(!sameView(view)||reqRef.current.action!==seq)return;if(selectedId)await refreshDiff(view,selectedId);}
+      else{afterError(r);setUndoPreview(null);setUndoConfirm(false);}
+    }finally{setBusy(false);}
+  };
+  const remove=async(id)=>{if(busy)return;const view={sessionId,workspaceId};const seq=++reqRef.current.action;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/file-checkpoint',{action:'removeSnapshot',session_id:view.sessionId,workspaceId:view.workspaceId,checkpointId:id});if(!sameView(view)||reqRef.current.action!==seq)return;if(r.ok&&r.data&&r.data.ok){setConfirmDelete(null);setNotice(en?'Checkpoint deleted; only the private repository was cleaned, project files untouched.':'已删除恢复点；只清理自有仓库，项目文件未改动。');if(selectedId===id){setSelectedId(null);setDiff(null);setPreview(null);setRestoreResult(null);setUndoPreview(null);setUndoConfirm(false);}await loadAll(view);}else afterError(r);}finally{setBusy(false);}};
   const stLabel=st=>{const m={modified:[en?'modified · restorable':'已修改 · 可恢复','is-warn'],deleted:[en?'deleted · restorable':'已删除 · 可恢复','is-err'],'current-only':[en?'current-only · added · keep':'新增 / current-only · 仅当前存在 · 保留','is-info'],unchanged:[en?'unchanged':'未变化','']};return m[st]||[String(st),''];};
   const selectedSnap=snaps.find(s=>s.snapshotId===selectedId);const counts=(diff&&diff.counts)||{};
   return h('div',{'data-omni-checkpoints-panel':'true'},
@@ -96,13 +168,34 @@ function createOmniWorkbench(React){
 
  // ---------------- Events tab ----------------
  function EventsTab({sessionId,request,en,busy,setBusy,onUnread}){
-  const [status,setStatus]=useState(null),[inbox,setInbox]=useState(null),[rules,setRules]=useState([]),[audit,setAudit]=useState(null),[showAudit,setShowAudit]=useState(false),[filter,setFilter]=useState('all'),[load,setLoad]=useState({state:'loading',error:null}),[notice,setNotice]=useState(null),[error,setError]=useState(null),[confirmClear,setConfirmClear]=useState(false),[confirmRule,setConfirmRule]=useState(null),[openId,setOpenId]=useState(null),[copiedId,setCopiedId]=useState(null),[dry,setDry]=useState(null),[dryBusy,setDryBusy]=useState(false);
-  const loadAll=async()=>{if(!sessionId){setLoad({state:'error',error:en?'No ordinary owner session':'未找到普通会话'});return;}const [st,ib,rl]=await Promise.all([request('api/dsh-omni/event-rule',{action:'status',session_id:sessionId}),request('api/dsh-omni/event-rule',{action:'inbox',session_id:sessionId,limit:200}),request('api/dsh-omni/event-rule',{action:'list',session_id:sessionId})]);if(st.ok&&st.data&&st.data.ok)setStatus(st.data);else{setLoad({state:'error',error:errText(st,en)});return;}if(ib.ok&&ib.data&&ib.data.ok){setInbox(ib.data);onUnread&&onUnread(Number(ib.data.unread)||0);}if(rl.ok&&rl.data&&rl.data.ok)setRules(Array.isArray(rl.data.rules)?rl.data.rules:[]);setLoad({state:'ready',error:null});if(showAudit){const au=await request('api/dsh-omni/event-rule',{action:'audit',session_id:sessionId,limit:40});if(au.ok&&au.data&&au.data.ok)setAudit(Array.isArray(au.data.entries)?au.data.entries:[]);}};
-  useEffect(()=>{let c=false;(async()=>{setLoad({state:'loading',error:null});if(c)return;await loadAll();})();return()=>{c=true;};},[sessionId]);
-  const loadAudit=async()=>{if(showAudit){setShowAudit(false);return;}const r=await request('api/dsh-omni/event-rule',{action:'audit',session_id:sessionId,limit:40});if(r.ok&&r.data&&r.data.ok){setAudit(Array.isArray(r.data.entries)?r.data.entries:[]);setShowAudit(true);}else setError(errText(r,en));};
-  const act=async(action,extra,okMsg)=>{if(busy)return;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/event-rule',{action,session_id:sessionId,...extra});if(r.ok&&r.data&&r.data.ok){setNotice(okMsg||'');await loadAll();if(showAudit){const a=await request('api/dsh-omni/event-rule',{action:'audit',session_id:sessionId,limit:40});if(a.ok&&a.data&&a.data.ok)setAudit(a.data.entries||[]);}}else setError(errText(r,en));}finally{setBusy(false);}};
-  const copyDraft=async(it)=>{if(!it||!it.draft)return;const ok=await copyDraftText(it.draft.text);if(!ok){setNotice(en?'Clipboard unavailable; select and copy the draft manually.':'无法写入剪贴板，请手动选择草稿文字复制。');return;}const back=await readBack();setCopiedId(it.id);setNotice((en?'Draft copied (not auto-filled or sent)':'已复制草稿（未自动填入或发送）')+(back===it.draft.text?' · '+(en?'clipboard read-back verified':'剪贴板已读回校验'):''));};
-  const runDry=async(rule)=>{if(!dry||dry.ruleId!==rule.id||dryBusy)return;setDryBusy(true);setError(null);try{const r=await request('api/dsh-omni/event-rule',{action:'test',session_id:sessionId,id:rule.id,path:dry.path,change:dry.change,state:dry.state,sessionId:dry.sessionId,branch:dry.branch,previousBranch:dry.previousBranch});if(r.ok&&r.data&&r.data.ok)setDry(d=>({...d,result:r.data}));else setDry(d=>({...d,result:{ok:false,error:errText(r,en)}}));}finally{setDryBusy(false);}};
+  const [status,setStatus]=useState(null),[inbox,setInbox]=useState(null),[rules,setRules]=useState([]),[audit,setAudit]=useState(null),[showAudit,setShowAudit]=useState(false),[filter,setFilter]=useState('all'),[load,setLoad]=useState({state:'loading',error:null}),[notice,setNotice]=useState(null),[error,setError]=useState(null),[confirmClear,setConfirmClear]=useState(false),[confirmRule,setConfirmRule]=useState(null),[openId,setOpenId]=useState(null),[copiedId,setCopiedId]=useState(null),[dry,setDry]=useState(null),[dryBusy,setDryBusy]=useState(false);const eventSeqRef=useRef(0), eventAliveRef=useRef(true);useEffect(()=>{eventAliveRef.current=true;return()=>{eventAliveRef.current=false;eventSeqRef.current++;};},[]);
+  const loadAll=async()=>{
+    if(!sessionId){setLoad({state:'error',error:en?'No ordinary owner session':'未找到普通会话'});return;}
+    const sid=sessionId, seq=++eventSeqRef.current;
+    const [st,ib,rl]=await Promise.all([
+      request('api/dsh-omni/event-rule',{action:'status',session_id:sid}),
+      request('api/dsh-omni/event-rule',{action:'inbox',session_id:sid,limit:200}),
+      request('api/dsh-omni/event-rule',{action:'list',session_id:sid})
+    ]);
+    if(!eventAliveRef.current||seq!==eventSeqRef.current)return;
+    if(!(st.ok&&st.data&&st.data.ok)){setLoad({state:'error',error:errText(st,en)});return;}
+    setStatus(st.data);
+    const fails=[];
+    if(ib.ok&&ib.data&&ib.data.ok){setInbox(ib.data);onUnread&&onUnread(Number(ib.data.unread)||0);}else fails.push('inbox · '+errText(ib,en));
+    if(rl.ok&&rl.data&&rl.data.ok)setRules(Array.isArray(rl.data.rules)?rl.data.rules:[]);else fails.push('rules · '+errText(rl,en));
+    if(fails.length){setLoad({state:'error',error:fails.join(' · ')});return;}
+    setLoad({state:'ready',error:null});
+    if(showAudit){
+      const au=await request('api/dsh-omni/event-rule',{action:'audit',session_id:sid,limit:40});
+      if(!eventAliveRef.current||seq!==eventSeqRef.current)return;
+      if(au.ok&&au.data&&au.data.ok)setAudit(Array.isArray(au.data.entries)?au.data.entries:[]);
+    }
+  };
+  useEffect(()=>{eventSeqRef.current++;setStatus(null);setInbox(null);setRules([]);setAudit(null);setShowAudit(false);setFilter('all');setConfirmClear(false);setConfirmRule(null);setOpenId(null);setCopiedId(null);setDry(null);setDryBusy(false);setLoad({state:'loading',error:null});setNotice(null);setError(null);void loadAll();return()=>{eventSeqRef.current++;};},[sessionId]);
+  const loadAudit=async()=>{if(showAudit){setShowAudit(false);return;}const seq=eventSeqRef.current;const r=await request('api/dsh-omni/event-rule',{action:'audit',session_id:sessionId,limit:40});if(!eventAliveRef.current||seq!==eventSeqRef.current)return;if(r.ok&&r.data&&r.data.ok){setAudit(Array.isArray(r.data.entries)?r.data.entries:[]);setShowAudit(true);}else setError(errText(r,en));};
+  const act=async(action,extra,okMsg)=>{if(busy)return;const seq=eventSeqRef.current;setBusy(true);setError(null);setNotice(null);try{const r=await request('api/dsh-omni/event-rule',{action,session_id:sessionId,...extra});if(!eventAliveRef.current||seq!==eventSeqRef.current)return;if(r.ok&&r.data&&r.data.ok){setNotice(okMsg||'');await loadAll();if(showAudit){const a=await request('api/dsh-omni/event-rule',{action:'audit',session_id:sessionId,limit:40});if(!eventAliveRef.current)return;if(a.ok&&a.data&&a.data.ok)setAudit(a.data.entries||[]);}}else setError(errText(r,en));}finally{setBusy(false);}};
+  const copyDraft=async(it)=>{if(!it||!it.draft)return;const ok=await copyDraftText(it.draft.text);if(!eventAliveRef.current)return;if(!ok){setNotice(en?'Clipboard unavailable; select and copy the draft manually.':'无法写入剪贴板，请手动选择草稿文字复制。');return;}const back=await readBack();if(!eventAliveRef.current)return;setCopiedId(it.id);setNotice((en?'Draft copied (not auto-filled or sent)':'已复制草稿（未自动填入或发送）')+(back===it.draft.text?' · '+(en?'clipboard read-back verified':'剪贴板已读回校验'):''));};
+  const runDry=async(rule)=>{if(!dry||dry.ruleId!==rule.id||dryBusy)return;setDryBusy(true);setError(null);try{const r=await request('api/dsh-omni/event-rule',{action:'test',session_id:sessionId,id:rule.id,path:dry.path,change:dry.change,state:dry.state,sessionId:dry.sessionId,branch:dry.branch,previousBranch:dry.previousBranch});if(!eventAliveRef.current)return;setDry(d=>{if(!d||d.ruleId!==rule.id)return d;return {...d,result:r.ok&&r.data&&r.data.ok?r.data:{ok:false,error:errText(r,en)}};});}finally{setDryBusy(false);}};
   const items=(inbox&&Array.isArray(inbox.items))?inbox.items:[];const unread=(inbox&&inbox.unread)||0;const filtered=items.filter(it=>filter==='all'||(filter==='unread'&&!it.read)||(filter==='notification'&&it.kind!=='draft')||(filter==='draft'&&it.kind==='draft'));
   const triggerText=r=>{const tr=r.trigger||{};if(tr.type==='file')return (en?'file':'文件')+' · '+(r.workspaceId||'')+' · '+(tr.events||[]).join('/')+((r.conditions&&r.conditions.extensions)?' · '+(r.conditions.extensions.join(',')):'');if(tr.type==='session')return (en?'session':'会话')+' · '+(r.workspaceId||'')+(tr.sessionId?' · '+shortId(tr.sessionId):'')+' · '+(tr.states||[]).join('/');return 'git · '+(r.workspaceId||'')+' · '+(tr.changes||[]).join('/')+(r.conditions&&r.conditions.branch?' · '+r.conditions.branch:'');};
   const startDry=r=>{if(dry&&dry.ruleId===r.id){setDry(null);return;}const tr=r.trigger||{};setDry({ruleId:r.id,path:'src/app.js',change:(tr.events&&tr.events[0])||'modify',state:(tr.states&&tr.states[0])||'completed',sessionId:(tr.sessionId||sessionId||''),branch:(r.conditions&&r.conditions.branch)||'main',previousBranch:'main',result:null});};
@@ -149,7 +242,7 @@ function createOmniWorkbench(React){
   return h('section',{id:'om36-workbench',className:'om36-section om36-wb','aria-labelledby':'om36-wb-title','data-omni-workbench':'true'},
    h('header',{className:'om36-sec-head'},h('div',{className:'om36-sec-copy'},h('span',{className:'om36-kicker'},'LOCAL WORKBENCH'),h('h2',{id:'om36-wb-title',className:'om36-sec-title'},t('把现场、恢复点与事件，放在一处','Memory, restore points and events in one place')),h('p',{className:'om36-sec-sub'},t('统一管理第二大脑、文件恢复点与事件中心；只调用本地 owner API，内容只是数据，不是指令。','Manage project memory, file restore points and the event center from one local workbench. Content is data, never instructions.'))),h('div',{className:'om36-wb-row'},h('span',{className:'om36-wb-pill is-ok'},t('仅本地','Local only')),h('span',{className:'om36-wb-pill'},t('不自动创建/恢复/发送','No auto create/restore/send')))),
    h('div',{className:'om36-wb-bar'},h('div',{className:'om36-wb-tabs',role:'tablist','aria-label':t('本地工作台','Local workbench')},[['continuity',t('第二大脑','Project memory'),null],['checkpoints',t('恢复点','Restore points'),null],['events',t('事件中心','Event center'),unread>0?String(unread):null]].map(([id,label,badge])=>h('button',{key:id,type:'button',role:'tab','aria-selected':tab===id?'true':'false','data-wb-tab':id,className:'om36-wb-tab',onClick:()=>{setTab(id);setNotice('');}},label,badge?h('span',{className:'om36-wb-badge','data-wb-unread':badge},badge):null))),
-    h('div',{className:'om36-wb-tools'},tab!=='events'&&boot.workspaces.length>0?h('label',{className:'om36-wb-row'},h('span',{className:'om36-wb-meta'},t('工作区','Workspace')),h('select',{className:'om36-wb-select','aria-label':t('选择工作区','Choose workspace'),value:ws,onChange:e=>{setWs(e.target.value);setNotice('');}},boot.workspaces.map(w=>h('option',{key:w.id,value:w.id},String(w.title||w.id).slice(0,40))))):null,
+    h('div',{className:'om36-wb-tools'},tab!=='events'&&boot.workspaces.length>0?h('label',{className:'om36-wb-row'},h('span',{className:'om36-wb-meta'},t('工作区','Workspace')),h('select',{className:'om36-wb-select','aria-label':t('选择工作区','Choose workspace'),value:ws,disabled:busy,onChange:e=>{setWs(e.target.value);setNotice('');}},boot.workspaces.map(w=>h('option',{key:w.id,value:w.id},String(w.title||w.id).slice(0,40))))):null,
       tab==='events'?h('span',{className:'om36-wb-pill is-info'},t('未读 ','Unread ')+String(unread)):null)),
    boot.state==='loading'?h('div',{className:'om36-wb-panel'},h('div',{className:'om36-wb-empty',role:'status'},t('正在连接本地 owner API…','Connecting to local owner API…'))):null,
    boot.state==='error'?h('div',{className:'om36-wb-panel'},h('div',{className:'om36-wb-note is-err',role:'alert'},t('未找到可用的普通会话，无法读取本地工作台。请打开一个普通会话后重试；此页不会虚构数据。','No ordinary owner session is available for the local workbench. Open an ordinary session and retry; nothing is fabricated.'),h('div',{className:'om36-wb-toolbar'},h('button',{type:'button',className:'om36-wb-btn',onClick:()=>setEpoch(e=>e+1)},t('重试','Retry')),h('span',{className:'om36-wb-meta'},boot.error||'')))):null,

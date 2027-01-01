@@ -30,7 +30,7 @@ function reconcilePreferences(data, candidate) {
   };
 }
 
-const OMNI_UI_VERSION = '1.0.1';
+const OMNI_UI_VERSION = '1.0.2';
 function createDashboard(React, ReactDOM) {
   const { createElement:h, useState, useEffect, useRef, useId } = React;
   const id='@lanverse/dsh-omni', slot='plugins.bundle.config', ns='lanverse-omni';
@@ -130,7 +130,13 @@ function createDashboard(React, ReactDOM) {
     ctx.effect(()=>ctx.locale.register(ns,dictionaries),'lanverse-omni: locale');
     ctx.effect(()=>{const sheet=document.createElement('style');sheet.textContent=styles;document.head.append(sheet);return()=>sheet.remove();},'lanverse-omni: settings styles');
     const key='lanverse-omni';
-    const renderPage=({t,lang})=>h(GlassAtelier071,{t,lang,generation:ctx.connection.generation,MemoryPanel:OmniMemoryPanel,EventInbox:OmniEventInbox,WorkbenchPanel:OmniWorkbench,Icon});
+    // DSH 0.4's main/plugins.bundle.config slots do not pass a lang prop. Read the active language from the official client locale service on every render (t updates re-render the slot), with a DOM/undefined fallback for minimal hosts.
+    const pageLanguage=()=>{
+      try{const active=ctx.locale?.getSnapshot?.()?.active;if(typeof active==='string'&&active)return active;}catch(_){}
+      try{const htmlLang=typeof document!=='undefined'&&document.documentElement?document.documentElement.lang:undefined;if(typeof htmlLang==='string'&&htmlLang)return htmlLang;}catch(_){}
+      return undefined;
+    };
+    const renderPage=({t})=>h(GlassAtelier071,{t,lang:pageLanguage(),generation:ctx.connection.generation,MemoryPanel:OmniMemoryPanel,EventInbox:OmniEventInbox,WorkbenchPanel:OmniWorkbench,Icon});
     ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key,locale:ns,registrant:id},renderPage));
     if(ContinuityCard){try{ctx.slots.inject('conversation.hero.options',()=>ctx.slots.register({name:'conversation.hero.options',id:'lanverse-omni.continuity',order:60,label:'上次进度'},props=>h(ContinuityCard,{...props})));}catch(_){}}
     ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:key,order:42,label:'Lanverse Omni',locale:ns,registrant:id},SidebarIcon));

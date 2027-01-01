@@ -2,7 +2,7 @@
 
 **A local-first companion and workbench plugin for [DeepSeek Harness](https://github.com/deepseek-ai).**
 
-Version 1.0.1 · DSH 0.4.0-rc.2 (tested) · MIT
+Version 1.0.2 · DSH 0.4.0-rc.2 (tested) · MIT
 
 [GitHub repository](https://github.com/lanverse-omni/lanverse-omni) · [Issues](https://github.com/lanverse-omni/lanverse-omni/issues) · [awesome-dsh-plugin listing](https://awesome-dsh-plugin.com/p/lanverse-omni/lanverse-omni/)
 
@@ -39,14 +39,14 @@ Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.2** (the version t
 - **DSH Discover (recommended):**
   1. In DeepSeek Harness, open **Plugins → Discover**. If the **Discover** tab is not visible, open **Plugins → Experimental** and enable **Custom plugin index** first.
   2. Click **Add index source** and paste `https://raw.githubusercontent.com/lanverse-omni/dsh-plugin-index/main/index.json`.
-  3. Search for **Lanverse Omni** and install **1.0.1**.
+  3. Search for **Lanverse Omni** and install **1.0.2**.
 
-  This index is maintained by the Lanverse Omni project in DSH's official index format. It is a third-party index source, not a DeepSeek built-in or official store; DSH validates the format but does not endorse the plugin. You only need to add the source once. The index installs the npm package `@lanverse/dsh-omni@1.0.1`.
-- **Direct package install:** in DeepSeek Harness's plugin manager / plugin market, choose install from package/registry and enter `@lanverse/dsh-omni@1.0.1`; enable/apply it, then refresh the page if needed.
+  This index is maintained by the Lanverse Omni project in DSH's official index format. It is a third-party index source, not a DeepSeek built-in or official store; DSH validates the format but does not endorse the plugin. You only need to add the source once. The index installs the npm package `@lanverse/dsh-omni@1.0.2`.
+- **Direct package install:** in DeepSeek Harness's plugin manager / plugin market, choose install from package/registry and enter `@lanverse/dsh-omni@1.0.2`; enable/apply it, then refresh the page if needed.
 - **DSH CLI:** install into the profile you use. Replace `web` with `desktop` or your profile name as appropriate:
 
   ```sh
-  dsh plugin --profile web add @lanverse/dsh-omni@1.0.1
+  dsh plugin --profile web add @lanverse/dsh-omni@1.0.2
   ```
 
   To install a downloaded prebuilt tarball instead, pass its local path:
@@ -59,9 +59,18 @@ Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.2** (the version t
 
 The plugin is enabled as part of the profile bundle listed in your DSH profile. After installing, open **Lanverse Omni** from the sidebar. No account, API key, or external service is required for the local features.
 
-## What is included in 1.0.1
+## What is included in 1.0.2
 
-1.0.1 is the current stable maintenance release (the first public stable release was 1.0.0). It consolidates the capabilities developed across the embedded-page redesign and the 0.36–0.40 feature line:
+1.0.2 is a maintenance, reliability and security release; the capability set is unchanged from 1.0.1 (the first public stable release was 1.0.0). Fixes include:
+
+- **Memory:** retiring a `needs-review` record with **keep** no longer leaves `reviewCandidateIds` on the superseded record, so it validates and survives restart.
+- **Event rules:** watchers, timers and listeners are disposed on plugin disable/reload; truncated snapshots no longer produce false create/delete events; failed watcher placeholders retry; `enabled` must be a real boolean.
+- **Project continuity:** single-entry forget writes a valid history snapshot and scrubs forgotten text/sources; tool and HTTP operations are bound to the caller workspace; mutating HTTP actions require POST.
+- **File restore points:** stale locks left by crashes are safely reclaimed; operations are bound to the caller workspace.
+- **UI:** the whale pane MutationObserver disconnects on cleanup; narrow/compact layouts keep menu access and never consume an unseen report; restore-point and continuation-card requests are generation-guarded against stale workspace/session responses.
+- **Compatibility and security:** DSH 0.4.0-rc.2 English UI reads the official client locale snapshot instead of the absent `main` slot `lang`; workshop commits reject symlinked target paths; collaboration task HTTP requires a session id and returns only that session's tasks; history uses the `{items}` session-list shape.
+
+The capability line from 1.0.1 remains:
 
 - **Website-like embedded page:** overview with eight capability cards, grouped filters, accessible detail dialogs, real read-only self-check, display preferences, memory panel, backup dialog, workshop/worklog entry points, and safety notes. Responsive from wide desktop to 390px mobile with light and dark themes.
 - **Lanlan companion and usage awareness:** a pane-anchored blue-white whale shows brief local usage/balance reports; it stays inside the official main conversation pane, avoids the composer, and hides its floating menu/bubbles on narrow screens (≤600px). Official account balance is read-only; CNY cost estimates come from public pricing and are clearly marked when unknown or stale.
@@ -104,7 +113,7 @@ Version numbers use `x.y.z` with **no automatic reset of lower digits**:
 - **Major capability update (`x+1`, keeping `y.z` unchanged):** only a major update increments the first digit; the other two stay as they are. Example: `1.2.3 → 2.2.3`.
 - **The third digit is never reset to zero.** The update class (maintenance / capability / major) is assigned at planning and acceptance.
 
-Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. The current release is `1.0.1` — the maintenance iteration after the first public release `1.0.0`.
+Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. The current release is `1.0.2` — the quality, reliability and security maintenance iteration after the 1.0.1 compatibility release (the first public release was `1.0.0`).
 
 See [VERSIONING.md](VERSIONING.md) for the full rule. Please open an issue or pull request via [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) before contributing; changes should keep the rule above and include tests. Contributions that add a capability advance `y` while keeping `z` (for example `1.0.2 → 1.1.2`), fixes advance only `z`, and only a major capability update advances `x` while keeping `y.z` (for example `1.2.3 → 2.2.3`). The third digit is never reset to zero; update classes are assigned during planning and acceptance.
 
@@ -118,7 +127,7 @@ Lanverse Omni is released under the **MIT License**; see [LICENSE](LICENSE). Bun
 
 **面向 [DeepSeek Harness](https://github.com/deepseek-ai) 的本地优先陪伴与工作台插件。**
 
-版本 1.0.1 · 已实测 DSH 0.4.0-rc.2 · MIT
+版本 1.0.2 · 已实测 DSH 0.4.0-rc.2 · MIT
 
 [GitHub 仓库](https://github.com/lanverse-omni/lanverse-omni) · [问题反馈](https://github.com/lanverse-omni/lanverse-omni/issues) · [awesome-dsh-plugin 收录页](https://awesome-dsh-plugin.com/p/lanverse-omni/lanverse-omni/)
 
@@ -144,14 +153,14 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 - **DSH「发现」页（推荐）：**
   1. 在 DeepSeek Harness 中打开 **插件 → 发现**；如果没有「发现」标签，先在 **插件 → 实验性** 中打开「自定义插件索引」。
   2. 点「添加索引源」，粘贴 `https://raw.githubusercontent.com/lanverse-omni/dsh-plugin-index/main/index.json`。
-  3. 搜索 **Lanverse Omni**，安装 **1.0.1**。
+  3. 搜索 **Lanverse Omni**，安装 **1.0.2**。
 
-  该索引由 Lanverse Omni 项目按 DSH 官方索引格式自行维护，是第三方索引源，不是 DeepSeek 官方内置商店；DSH 只校验格式，不代表官方背书。索引源只需添加一次，安装的仍是 npm 包 `@lanverse/dsh-omni@1.0.1`。
-- **直接按包名安装：** 在 DeepSeek Harness 的插件管理器 / 插件市场中按包名/注册表安装 `@lanverse/dsh-omni@1.0.1`；启用并应用插件，必要时刷新页面。
+  该索引由 Lanverse Omni 项目按 DSH 官方索引格式自行维护，是第三方索引源，不是 DeepSeek 官方内置商店；DSH 只校验格式，不代表官方背书。索引源只需添加一次，安装的仍是 npm 包 `@lanverse/dsh-omni@1.0.2`。
+- **直接按包名安装：** 在 DeepSeek Harness 的插件管理器 / 插件市场中按包名/注册表安装 `@lanverse/dsh-omni@1.0.2`；启用并应用插件，必要时刷新页面。
 - **DSH 命令行：** 安装到实际使用的 profile（把 `web` 换成 `desktop` 或你的 profile 名称）：
 
   ```sh
-  dsh plugin --profile web add @lanverse/dsh-omni@1.0.1
+  dsh plugin --profile web add @lanverse/dsh-omni@1.0.2
   ```
 
   安装已下载的预构建 tarball 时，传入本地路径：
@@ -164,9 +173,18 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 
 安装后从侧栏打开 **Lanverse Omni**。本地功能不需要账号、API Key 或外部服务。
 
-## 1.0.1 包含的能力
+## 1.0.2 包含的能力与修复
 
-1.0.1 是当前稳定维护版（首个公开稳定版为 1.0.0），整合了内嵌页重设计与 0.36–0.40 能力线的成果：
+1.0.2 是小修、稳定性与安全加固版，能力集与 1.0.1 相同（首个公开稳定版为 1.0.0），修复了复核发现的问题：
+
+- **长期记忆：** 审阅“保留旧记录”时退役记录不再残留 `reviewCandidateIds`，落盘后重启校验通过，不会误判损坏。
+- **事件规则：** 禁用/重载时通过生命周期清理 watcher、定时器与监听；截断快照不再产生虚假增删通知；启动失败的 watcher 可重试；`enabled` 必须是布尔值。
+- **项目连续性：** 单条遗忘写入合法历史快照并清除遗忘正文与来源；工具/HTTP 操作绑定调用会话所属工作区；变更动作只允许 POST。
+- **文件恢复点：** 崩溃残留的旧锁可安全接管；操作绑定调用会话所属工作区。
+- **客户端：** 鲸鱼 pane 的 MutationObserver 正确断开；窄屏/紧凑布局保留菜单且不消费不可见报告；恢复点页与续接卡以请求代次/AbortController 防止旧工作区或旧会话响应覆盖。
+- **兼容与安全：** DSH 0.4.0-rc.2 英文界面从官方 locale 快照读取语言，不再依赖 main slot 缺失的 `lang`；经验工坊 commit 拒绝符号链接目录；协作任务 HTTP 必须提供会话且只返回参与者任务；历史检索兼容 `{items}` 返回形状。
+
+原有 1.0.1 能力：
 
 - **网页式内嵌首页：** 概览与八项能力卡、分组筛选、无障碍详情弹层、真实只读自检、显示偏好、记忆面板、备份弹窗、经验工坊/工作日志入口与安全说明；支持亮/暗主题与从宽屏到 390px 的响应式布局。
 - **澜澜陪伴与用量感知：** 蓝白小鲸鱼锚定在官方主对话窗格内，短暂汇报本地用量/余额；不越出主窗格、不遮输入框；≤600px 隐藏浮动菜单与气泡。官方余额只读；人民币估算来自公开价目，未知或过期待核价会明确标出。
@@ -209,7 +227,7 @@ Lanverse Omni 本地优先，无遥测、无统计、无广告，也没有插件
 - **特大能力更新（`x+1` 且保留 `y.z`）：** 只有重大更新才递增第一位，其余两位保留。例如 `1.2.3 → 2.2.3`。
 - **第三位永不归零。** 小修/能力/重大由规划验收时标注。
 
-Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。当前版本为 `1.0.1`（首个公开发布为 `1.0.0`，其后维护迭代为 `1.0.1`）。
+Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。当前版本为 `1.0.2`（首个公开发布为 `1.0.0`，其后维护迭代为 `1.0.1`，本轮为质量修复迭代 `1.0.2`）。
 
 详见 [VERSIONING.md](VERSIONING.md)。贡献前请先通过 [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) 讨论；改动应遵守上述规则并附带测试。新增能力只让第二位加 1 且第三位保持不归零（如 `1.0.2 → 1.1.2`，后续修复 `1.1.2 → 1.1.3`，再加能力 `1.1.3 → 1.2.3`）；只有特大能力更新才第一位加 1、其余两位保留（如 `1.2.3 → 2.2.3`）；第三位永不归零。更新类别由规划验收时标注。
 

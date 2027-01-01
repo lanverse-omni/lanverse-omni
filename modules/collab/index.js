@@ -361,15 +361,26 @@ export function mountCollab(ctx) {
 
   observe(ctx, { tasks, serial, ready, persist, notifyWaiters, stopped:() => stopped, warn });
 
-  // Owner-only read route for future UI; disabling new writes keeps recorded tasks observable.
+  // Owner-only read route for future UI; a caller must name a visible ordinary session and only sees tasks it participates in.
+  const sessionVisibleOrdinary = async raw => {
+    if (typeof raw !== 'string' || !raw.trim()) return { ok:false, status:422, error:'sessionRequired' };
+    const sessionId = raw.trim();
+    if (typeof ctx.sessionController?.list !== 'function') return { ok:true, sessionId };
+    let listed;
+    try { listed = await ctx.sessionController.list({}); } catch { return { ok:false, status:503, error:'unavailable' }; }
+    const items = Array.isArray(listed) ? listed : (Array.isArray(listed?.items) ? listed.items : []);
+    const row = items.find(item => item?.sessionId === sessionId);
+    if (!row || row.parentSessionId || row.origin === 'subagent' || row.origin === 'side') return { ok:false, status:403, error:'forbidden' };
+    return { ok:true, sessionId };
+  };
   if (ctx.connection?.fetch?.register) ctx.connection.fetch.register({
     path:COLLAB_TASKS_PATH, methods:['GET'], requestBody:'buffered',
     fetch: async request => {
       try {
         await ready();
-        const url = new URL(request.url), session = url.searchParams.get('session_id');
-        if (session !== null && !session) return Response.json({ error:'value' }, { status:422 });
-        const rows = [...tasks.values()].filter(task => session === null || task.initiator === session || task.executor === session)
+        const url = new URL(request.url), check = await sessionVisibleOrdinary(url.searchParams.get('session_id'));
+        if (!check.ok) return Response.json({ error:check.error }, { status:check.status, headers:{ 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff' } });
+        const rows = [...tasks.values()].filter(task => task.initiator === check.sessionId || task.executor === check.sessionId)
           .sort((a, b) => b.updatedAt - a.updatedAt).map(task => ({ ...publicTask(task), events:plain(task.events) }));
         return Response.json({ version:1, enabled:true, tasks:plain(rows) }, { headers:{ 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff' } });
       } catch {

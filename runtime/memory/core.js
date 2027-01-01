@@ -461,6 +461,9 @@ export function manualEditRecord(current, patch, now) {
 export function retirementRecord(current, { toId, state = 'superseded', now, reason = 'user-correct' }) {
   const next = validateMemoryRecord(current);
   const retired = { ...next, state, title: '', body: '', tags: [], updatedAt: now, revision: next.revision + 1, normalizedHash: undefined };
+  // reviewCandidateIds is only valid on needs-review records; carrying it into a retired
+  // (superseded/tombstoned) record makes validateMemoryRecord reject it after reload.
+  if (state !== 'needs-review') delete retired.reviewCandidateIds;
   if (state === 'superseded') retired.supersededBy = toId; else if (toId) retired.supersededBy = toId;
   // 清理 undefined 键，保持记录 JSON 稳定。
   for (const k of Object.keys(retired)) if (retired[k] === undefined) delete retired[k];

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2 — quality, reliability and security fixes
+
+- Maintenance release; capability set unchanged from 1.0.1. Fixes audit findings:
+  - **Memory:** retiring a `needs-review` record with **keep** no longer leaves `reviewCandidateIds` on the superseded record, so it validates and survives restart.
+  - **Event rules:** watchers, timers and listeners are disposed on plugin disable/reload; truncated snapshots no longer produce false create/delete events; failed watcher placeholders retry; `enabled` requires a boolean.
+  - **Project continuity:** single-entry forget writes a valid history snapshot and scrubs forgotten text/sources; tool and HTTP access is bound to the caller workspace; mutating HTTP actions require POST.
+  - **File restore points:** stale locks left by a crash are safely reclaimed; tool and HTTP operations are bound to the caller workspace.
+  - **UI:** the whale pane MutationObserver disconnects on cleanup; narrow/compact layouts keep menu access and never consume unseen reports; restore-point and continuation-card requests are generation-guarded against stale workspace/session responses.
+  - **Compatibility and security:** DSH 0.4.0-rc.2 English UI reads the official client locale snapshot instead of the absent `main` slot `lang`; workshop commits reject symlinked target paths; collaboration task HTTP requires a session id and returns only that session's tasks; history uses the `{items}` session-list shape.
+  - **Packaging and docs:** README Discover instructions and share posters now ship in the 1.0.2 package, resolving the 1.0.1 GitHub/npm package drift.
+
 ## 1.0.1 — DSH 0.4.0-rc.2 compatibility
 
 - Maintenance/compatibility release for DeepSeek Harness 0.4.0-rc.2: `engines.dsh` now also accepts `0.4.0-rc.2` while keeping every previously verified release (`0.2.2-rc.5 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4 || 0.3.0-rc.5 || 0.4.0-rc.1 || 0.4.0-rc.2`).
