@@ -245,16 +245,29 @@ window.__ModuleLoader__.load({
         useLayoutEffect(() => {
           const el = root.current;
           if (!el) return undefined;
-          let frame = 0, retry = 0, last = '';
-          const measure = () => {
+          let frame = 0, timer = null, last = '', ro = null, bound = [];
+          const hiddenNow = () => { try { return typeof document !== 'undefined' && document.hidden === true; } catch (_) { return false; } };
+          const bindTargets = (header, editor, columns) => {
+            if (typeof ResizeObserver !== 'function') return;
+            const targets = [document.body, header, ...(columns || []), editor].filter(Boolean);
+            if (ro && targets.length === bound.length && targets.every((node, i) => node === bound[i])) return;
+            try { ro?.disconnect(); } catch (_) {}
+            ro = new ResizeObserver(measure);
+            for (const node of targets) { try { ro.observe(node); } catch (_) {} }
+            bound = targets;
+          };
+          const apply = () => {
+            let header = null, editor = null, cols = [];
             try {
-              const header = [...document.querySelectorAll('header')].find(node => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0; });
-              if (!header) { el.style.visibility = 'hidden'; el.dataset.tiAnchor = 'hidden-no-header'; return; }
+              header = [...document.querySelectorAll('header')].find(node => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0; }) || null;
+              editor = document.querySelector('[contenteditable="true"][role="textbox"]');
+              cols = [...document.querySelectorAll('[data-chat-flow]')];
+              const hide = state => { bindTargets(header, editor, cols); const key = 'hidden:' + state; if (key === last) return; last = key; el.style.visibility = 'hidden'; el.dataset.tiAnchor = state; };
+              if (!header) { hide('hidden-no-header'); return; }
               const hr = header.getBoundingClientRect();
-              const editor = document.querySelector('[contenteditable="true"][role="textbox"]');
               const er = editor?.getBoundingClientRect();
               // rc4 ships data-chat-flow only as an internal ChatView read-only marker, not a documented public layout API. Treat it as an observed, optional hint; never write it. If absent, use an accessible composer-based fallback; if neither yields a sane rectangle, hide instead of guessing or polluting the UI.
-              const columns = [...document.querySelectorAll('[data-chat-flow]')].map(node => ({ node, rect:node.getBoundingClientRect() })).filter(item => item.rect.width > 0 && item.rect.height > 0 && item.node.getClientRects().length > 0);
+              const columns = cols.map(node => ({ node, rect: node.getBoundingClientRect() })).filter(item => item.rect.width > 0 && item.rect.height > 0 && item.node.getClientRects().length > 0);
               let left, width, anchor;
               if (columns.length) {
                 const col = columns.reduce((best, item) => item.rect.width > best.rect.width ? item : best).rect;
@@ -264,14 +277,16 @@ window.__ModuleLoader__.load({
                 width = Math.round(er.width + 4 - 32);
                 left = hr.left + (hr.width - width) / 2;
                 anchor = 'accessible-composer-fallback';
-              } else { el.style.visibility = 'hidden'; el.dataset.tiAnchor = 'hidden-no-anchor'; return; }
+              } else { hide('hidden-no-anchor'); return; }
               const top = Math.max(0, Math.round(hr.bottom * 100) / 100);
               left = Math.max(4, left);
               width = Math.min(width, Math.max(80, window.innerWidth - left - 4));
-              if (!Number.isFinite(top) || !Number.isFinite(left) || !Number.isFinite(width) || width < 240 || top >= window.innerHeight) { el.style.visibility = 'hidden'; el.dataset.tiAnchor = 'hidden-invalid-geometry'; return; }
+              if (!Number.isFinite(top) || !Number.isFinite(left) || !Number.isFinite(width) || width < 240 || top >= window.innerHeight) { hide('hidden-invalid-geometry'); return; }
               const budget = er && er.top > top + 120 ? er.top - top - 14 : window.innerHeight - top - 16;
               const max = Math.max(140, Math.floor(budget));
-              const key = [top, left, width, max, window.innerWidth, window.innerHeight, anchor].join('|');
+              bindTargets(header, editor, cols);
+              // DEV-113 perf: only a changed geometry signature writes CSS variables/styles; scroll/resize/RO are rAF-coalesced.
+              const key = ['v', top, left, width, max, window.innerWidth, window.innerHeight, anchor].join('|');
               if (key === last) return;
               last = key;
               el.dataset.tiAnchor = anchor;
@@ -285,14 +300,26 @@ window.__ModuleLoader__.load({
               const natural = row ? row.getBoundingClientRect().width : 0;
               if (!openRef.current && natural > 0) { const compact = Math.min(width, Math.ceil(natural + 22)); if (el.style.getPropertyValue('--ti-compact') !== compact + 'px') el.style.setProperty('--ti-compact', compact + 'px'); }
               feed.setExpanded(uid, openRef.current);
-            } catch (_) { el.style.visibility = 'hidden'; el.dataset.tiAnchor = 'hidden-measure-error'; }
+            } catch (_) {
+              try { bindTargets(header, editor, cols); } catch (_) {}
+              const key = 'hidden:hidden-measure-error';
+              if (key !== last) { last = key; el.style.visibility = 'hidden'; el.dataset.tiAnchor = 'hidden-measure-error'; }
+            }
           };
-          const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-          if (ro) { ro.observe(document.body); const header = document.querySelector('header'); if (header) ro.observe(header); for (const c of document.querySelectorAll('[data-chat-flow]')) ro.observe(c); const editor = document.querySelector('[contenteditable="true"][role="textbox"]'); if (editor) ro.observe(editor); }
+          const measure = () => {
+            if (hiddenNow() || frame) return;
+            if (typeof requestAnimationFrame !== 'function') { apply(); return; }
+            frame = requestAnimationFrame(() => { frame = 0; apply(); });
+          };
+          const onVisibility = () => {
+            if (hiddenNow()) { if (frame) { cancelAnimationFrame(frame); frame = 0; } if (timer !== null) { clearInterval(timer); timer = null; } }
+            else { measure(); if (timer === null) timer = setInterval(measure, 1500); }
+          };
           window.addEventListener('resize', measure);
           window.addEventListener('scroll', measure, true);
-          measure();
-          return () => { cancelAnimationFrame(frame); if (ro) ro.disconnect(); window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); };
+          document.addEventListener('visibilitychange', onVisibility);
+          if (!hiddenNow()) { apply(); timer = setInterval(measure, 1500); }
+          return () => { if (frame) cancelAnimationFrame(frame); if (ro) ro.disconnect(); if (timer !== null) clearInterval(timer); window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); document.removeEventListener('visibilitychange', onVisibility); };
         }, [uid, sessionId]);
         const openRef = useRef(open); openRef.current = open;
         useEffect(() => { setOpen(false); feed.setExpanded(uid, false); }, [sessionId]);

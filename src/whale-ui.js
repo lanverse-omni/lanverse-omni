@@ -198,7 +198,7 @@ function useOmniWhalePane(React, viewport) {
     if (typeof window === "undefined") return undefined;
     let raf = 0, timer = null, observer = null, mo = null, bound = [];
     const commit = () => { const next = readOmniWhalePane(viewport); setPane(prev => sameOmniWhalePane(prev, next) ? prev : next); return next; };
-    const schedule = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; commit(); bind(); }); };
+    const schedule = () => { if (raf) return; if (typeof requestAnimationFrame !== "function") { commit(); bind(); return; } raf = requestAnimationFrame(() => { raf = 0; commit(); bind(); }); };
     const bind = () => {
       const frame = document.querySelector('[class*="_frame"]') || document.querySelector('[class*="frame"]');
       const col = document.querySelector('[class*="_centerCol"]') || document.querySelector('[class*="centerCol"]');
@@ -211,12 +211,15 @@ function useOmniWhalePane(React, viewport) {
       }
     };
     const onWin = () => schedule();
+    const startTimer = () => { if (timer !== null || (typeof document !== "undefined" && document.hidden)) return; timer = setInterval(schedule, 1600); };
+    const stopTimer = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
+    const onVis = () => { if (typeof document !== "undefined" && document.hidden) { stopTimer(); if (raf) { cancelAnimationFrame(raf); raf = 0; } } else { schedule(); startTimer(); } };
     window.addEventListener("resize", onWin); window.addEventListener("orientationchange", onWin);
-    document.addEventListener("visibilitychange", onWin);
+    if (typeof document !== "undefined") { document.addEventListener("visibilitychange", onVis); }
     try { if (typeof MutationObserver === "function") { const root = document.querySelector('[class*="_frame"]') || document.body; mo = new MutationObserver(() => schedule()); if (root) mo.observe(root, { attributes: true, attributeFilter: ["style", "class", "hidden"], subtree: false }); } } catch (_) {}
     commit(); bind();
-    timer = setInterval(() => { const next = commit(); if (!sameOmniWhalePane(next, readOmniWhalePane(viewport))) schedule(); bind(); }, 500);
-    return () => { clearInterval(timer); if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", onWin); window.removeEventListener("orientationchange", onWin); document.removeEventListener("visibilitychange", onWin); try { observer?.disconnect(); } catch (_) {} try { mo?.disconnect(); } catch (_) {} };
+    if (typeof document === "undefined" || !document.hidden) startTimer();
+    return () => { stopTimer(); if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", onWin); window.removeEventListener("orientationchange", onWin); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis); try { observer?.disconnect(); } catch (_) {} try { mo?.disconnect(); } catch (_) {} };
   }, [viewport.w, viewport.h]);
   return pane;
 }
@@ -387,8 +390,22 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     prefsRef.current = prefSnapshot; langRef.current = lang; shownReportRef.current = shownReport; ackedConsumptionRef.current = ackedConsumption;
     reducedRef.current = reduced; pageVisibleRef.current = pageVisible;
 
-    const obstacles = readOmniWhaleObstacles(vp, pane);
-    obstacleSigRef.current = JSON.stringify(obstacles);
+    // DEV-113 perf: obstacle geometry is measured once per pane/viewport key and refreshed in rAF batches.
+    // Drag frames reuse the pointerdown snapshot; a fresh measurement runs once after the drag settles.
+    const obstacleCacheRef = React.useRef({ key: "", sig: "", value: null }), dragObstacleRef = React.useRef(null);
+    const obstacleKey = [vp.w, vp.h, pane.left, pane.top, pane.w, pane.h].join("|");
+    let obstacles;
+    if (dragging && dragObstacleRef.current) {
+      obstacles = dragObstacleRef.current;
+    } else if (obstacleCacheRef.current.value && obstacleCacheRef.current.key === obstacleKey) {
+      obstacles = obstacleCacheRef.current.value;
+      obstacleSigRef.current = obstacleCacheRef.current.sig;
+    } else {
+      obstacles = readOmniWhaleObstacles(vp, pane);
+      const sig = JSON.stringify(obstacles);
+      obstacleCacheRef.current = { key: obstacleKey, sig, value: obstacles };
+      obstacleSigRef.current = sig;
+    }
     const layout = paneCompact ? (() => {
       const requested = omniWhalePetSize(prefSnapshot, vp);
       const fitW = Math.min(requested, Math.max(24, Math.floor(vp.w - 12)), Math.max(24, Math.floor((vp.h - 12) * 230 / 360)));
@@ -449,6 +466,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
       clearLongPress();
       gestureRef.current = null;
       dragPosRef.current = null;
+      dragObstacleRef.current = null;
       setDragging(false);
       setDragPos(null);
     }
@@ -524,12 +542,30 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     function readVisibleSafe() { try { return typeof document === "undefined" || document.visibilityState !== "hidden"; } catch (_) { return true; } }
     function readReducedSafe() { try { return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_) { return false; } }
 
-    // Watch only the measured real obstacles (host composer card/controls); re-render only when geometry changes.
+    // Watch only the measured real obstacles (host composer card/controls); rAF-batched, cached by signature, paused while hidden or dragging.
     React.useEffect(() => {
       if (dragging) return undefined;
-      const check = () => { try { const next = readOmniWhaleObstacles(vp, pane), sig = JSON.stringify(next); if (sig !== obstacleSigRef.current) { obstacleSigRef.current = sig; setLayoutEpoch(v => v + 1); } } catch (_) {} };
-      const first = setTimeout(check, 260), timer = setInterval(check, 1200);
-      return () => { clearTimeout(first); clearInterval(timer); };
+      if (typeof window === "undefined") return undefined;
+      let raf = 0, timer = null;
+      const hiddenNow = () => { try { return typeof document !== "undefined" && document.hidden === true; } catch (_) { return false; } };
+      const keyNow = () => [vp.w, vp.h, pane.left, pane.top, pane.w, pane.h].join("|");
+      const check = () => { try {
+        if (hiddenNow()) return;
+        const next = readOmniWhaleObstacles(vp, pane), sig = JSON.stringify(next);
+        if (sig !== obstacleSigRef.current) {
+          obstacleSigRef.current = sig;
+          obstacleCacheRef.current = { key: keyNow(), sig, value: next };
+          setLayoutEpoch(v => v + 1);
+        }
+      } catch (_) {} };
+      const schedule = () => { if (raf) return; if (typeof requestAnimationFrame !== "function") { check(); return; } raf = requestAnimationFrame(() => { raf = 0; check(); }); };
+      const stop = () => { if (timer !== null) { clearInterval(timer); timer = null; } };
+      const start = () => { if (timer !== null || hiddenNow()) return; timer = setInterval(schedule, 2400); };
+      const onVis = () => { if (hiddenNow()) { stop(); if (raf) { cancelAnimationFrame(raf); raf = 0; } } else { schedule(); start(); } };
+      window.addEventListener("resize", schedule); window.addEventListener("orientationchange", schedule);
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+      if (!hiddenNow()) { schedule(); start(); }
+      return () => { stop(); if (raf) cancelAnimationFrame(raf); window.removeEventListener("resize", schedule); window.removeEventListener("orientationchange", schedule); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis); };
     }, [viewport.w, viewport.h, pane.left, pane.top, pane.w, pane.h, dragging]);
     // One persistent live rig instance for the life of the overlay. The canvas, timeline and phase are never replaced
     // when bubbles, task state, pause, drag, theme or size change. Only true unmount/hot update destroys WebGL + events.
@@ -547,7 +583,12 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
           else await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error("base image failed")); });
           if (cancel) return;
           let rig = null;
-          try { rig = api.mount(canvas, img); } catch (_) { staticMode("static-webgl2-unavailable"); return; }
+          // DEV-113 perf: WebGL context loss shows the untouched static art; restore rebuilds GL and resumes the live rig.
+          const rigEvents = {
+            onContextLost: () => { if (cancel) return; rigKindRef.current = "webgl2-context-lost"; setRigStatus("static"); setDiag({ rig: "webgl2-context-lost", art: base ? "lanlan-static-fallback" : "placeholder" }); },
+            onContextRestored: () => { if (cancel) return; rigKindRef.current = "webgl2-live"; setDiag({ rig: "webgl2-live", art: "lanlan-rig" }); setRigStatus("live"); },
+          };
+          try { rig = api.mount(canvas, img, rigEvents); } catch (_) { staticMode("static-webgl2-unavailable"); return; }
           if (cancel) { try { rig.destroy(); } catch (_) {} return; }
           instance = rig; rigRef.current = rig; rigKindRef.current = "webgl2-live";
           try { rig.setReporting(Boolean(reportingRef.current)); } catch (_) {}
@@ -654,6 +695,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const rect = petRef.current?.getBoundingClientRect?.();
       if (!rect) return;
+      dragObstacleRef.current = readOmniWhaleObstacles(vp, pane);
       gestureRef.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top, moved: false };
       try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch (_) {}
       clearLongPress();
@@ -688,10 +730,10 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
           const nextAnchor = omniWhaleAnchorFromRect({ x: pos.x, y: pos.y, width: size, height: petHeight }, vp);
           prefStore.set({ anchor: nextAnchor });
         }
-        dragPosRef.current = null; setDragPos(null); setDragging(false);
+        dragPosRef.current = null; dragObstacleRef.current = null; setDragPos(null); setDragging(false);
         if (suppressTimerRef.current !== null) clearTimeout(suppressTimerRef.current);
         suppressTimerRef.current = setTimeout(() => { suppressClickRef.current = false; suppressTimerRef.current = null; }, 90);
-      }
+      } else dragObstacleRef.current = null;
     }
     function onWhaleClick(event) {
       if (event.detail > 1) return; // the second click of a double-click is ignored: never hide, never double-toggle
@@ -784,7 +826,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
       content = pet;
     }
     const root = h("div", {
-      ref: rootRef, className: "lv-wh-root", "data-lv-wh-root": "true", "data-wh-pane-anchored": "true", "data-wh-pane-left": pane.left, "data-wh-pane-top": pane.top, "data-wh-pane-width": pane.w, "data-wh-pane-height": pane.h, "data-wh-pane-found": pane.found ? "true" : "false", "data-wh-layout-mode": layout.mode, style: { "--wh-pane-left": pane.left + "px", "--wh-pane-top": pane.top + "px", "--wh-pane-w": pane.w + "px", "--wh-pane-h": pane.h + "px", "--wh-pane-width": vp.w + "px" }, "data-wh-theme": theme, "data-wh-paused": prefSnapshot.paused ? "true" : "false", "data-wh-resident": "true", "data-wh-balance-enabled": balanceEnabled ? "true" : "false", "data-wh-balance-state": balanceEnabled ? balanceView.status : "disabled", "data-wh-reduced": reduced ? "true" : "false", "data-wh-open": activePanel ? "true" : "false", "data-wh-report-open": activePanel ? "true" : "false", "data-wh-panel-topic": panelTopic, "data-wh-usage-font": tokenLayout ? tokenLayout.numberFont : undefined, "data-wh-hover": hover ? "true" : "false", "data-wh-focus": focusWithin ? "true" : "false", "data-wh-menu": menuOpen ? "true" : "false", "data-wh-dragging": dragging ? "true" : "false", "data-wh-lang": zh ? "zh" : "en", "data-wh-version": "1.0.2", "data-wh-rig": rigStatus, "data-wh-rig-kind": rigKindRef.current, "data-wh-viewport": viewport.w + "x" + viewport.h, "data-wh-pane": pane.w + "x" + pane.h,
+      ref: rootRef, className: "lv-wh-root", "data-lv-wh-root": "true", "data-wh-pane-anchored": "true", "data-wh-pane-left": pane.left, "data-wh-pane-top": pane.top, "data-wh-pane-width": pane.w, "data-wh-pane-height": pane.h, "data-wh-pane-found": pane.found ? "true" : "false", "data-wh-layout-mode": layout.mode, style: { "--wh-pane-left": pane.left + "px", "--wh-pane-top": pane.top + "px", "--wh-pane-w": pane.w + "px", "--wh-pane-h": pane.h + "px", "--wh-pane-width": vp.w + "px" }, "data-wh-theme": theme, "data-wh-paused": prefSnapshot.paused ? "true" : "false", "data-wh-resident": "true", "data-wh-balance-enabled": balanceEnabled ? "true" : "false", "data-wh-balance-state": balanceEnabled ? balanceView.status : "disabled", "data-wh-reduced": reduced ? "true" : "false", "data-wh-open": activePanel ? "true" : "false", "data-wh-report-open": activePanel ? "true" : "false", "data-wh-panel-topic": panelTopic, "data-wh-usage-font": tokenLayout ? tokenLayout.numberFont : undefined, "data-wh-hover": hover ? "true" : "false", "data-wh-focus": focusWithin ? "true" : "false", "data-wh-menu": menuOpen ? "true" : "false", "data-wh-dragging": dragging ? "true" : "false", "data-wh-lang": zh ? "zh" : "en", "data-wh-version": "1.1.3", "data-wh-rig": rigStatus, "data-wh-rig-kind": rigKindRef.current, "data-wh-viewport": viewport.w + "x" + viewport.h, "data-wh-pane": pane.w + "x" + pane.h,
       onPointerEnter: event => { if (!event.pointerType || event.pointerType === "mouse" || event.pointerType === "pen") setHover(true); },
       onPointerLeave: () => setHover(false),
       onFocusCapture: () => setFocusWithin(true),
@@ -830,7 +872,7 @@ function createOmniWhale(React, ReactDOM, bridge = omniWhaleBridge, prefStore = 
     return setup();
   }
   return {
-    mount, bridge, preferences: prefStore, getDiagnostics: () => ({ ...diagnostics, art: diagnostics.art || (omniWhaleRigBase() ? "lanlan-rig" : "placeholder"), states: ["lanlan-v2"], rig: diagnostics.rig || "not-mounted", version: "1.0.2" }),
+    mount, bridge, preferences: prefStore, getDiagnostics: () => ({ ...diagnostics, art: diagnostics.art || (omniWhaleRigBase() ? "lanlan-rig" : "placeholder"), states: ["lanlan-v2"], rig: diagnostics.rig || "not-mounted", version: "1.1.3" }),
     id: ID, slot: SLOT, order: ORDER, originalCss: OMNI_WHALE_CSS, deriveQueue: buildOmniWhaleQueue, describeUsage: omniWhaleDescribeUsage,
     settlements: { key: OMNI_USAGE_SETTLEMENT_KEY, schema: OMNI_USAGE_SETTLEMENT_SCHEMA, read: omniUsageSettlementsRead, save: omniUsageSettlementSave, clear: omniUsageSettlementClear, replayEvent: omniUsageSettlementEvent, describe: (record, lang) => { const event = omniUsageSettlementEvent(record); return event ? omniWhaleUsageBadge(event, lang || "zh") : null; } },
   };

@@ -4,8 +4,9 @@ import { workspaceMainDirectory, workspaceDirectories } from '../../workspace-co
 import { observe, recover, advance } from './recovery.js';
 import { randomUUID } from 'node:crypto';
 import {
-  CollabError, hydrate, TERMINAL, UPDATE_KINDS, appendDeliveryEvent, applyUpdate, assignmentFingerprint,
+  COLLAB_RETENTION, CollabError, hydrate, TERMINAL, UPDATE_KINDS, appendDeliveryEvent, applyUpdate, assignmentFingerprint,
   createTask, newDelivery, normalizeAssign, normalizeUpdate, publicTask, taskRecordSchema, updateFingerprint,
+  trimRequests,
 } from './protocol.js';
 
 export const COLLAB_TASKS_PATH = '/api/dsh-omni/collaboration/tasks';
@@ -77,16 +78,35 @@ export function mountCollab(ctx) {
     return result;
   };
   const warn = message => { try { ctx.logger?.warn?.('lanverse-collab: ' + message); } catch {} };
+  const deleteTaskRecords = async ids => {
+    if (!ids.length) return;
+    try {
+      if (typeof table?.deleteMany === 'function') await table.deleteMany(ids);
+      else if (typeof table?.delete === 'function') { for (const id of ids) await table.delete(id); }
+    } catch { warn('could not delete evicted task records'); }
+    for (const id of ids) tasks.delete(id);
+  };
+  // Only terminal tasks are archived out of memory/disk; non-terminal tasks and tasks being watched stay.
+  const trimTasks = async keepIds => {
+    if (tasks.size <= COLLAB_RETENTION.maxTasks) return;
+    const candidates = [...tasks.values()]
+      .filter(task => TERMINAL.has(task.status) && !waiters.has(task.id) && !(keepIds && keepIds.has(task.id)))
+      .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0) || (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
+    let remaining = tasks.size;
+    const evict = [];
+    for (const task of candidates) { if (remaining <= COLLAB_RETENTION.maxTasks) break; evict.push(task.id); remaining--; }
+    await deleteTaskRecords(evict);
+  };
   opening = Promise.resolve().then(async () => {
     const opened = await ctx.storageDomain.open(DOMAIN);
     if (stopped) { await opened.close(); return; }
     domain = opened;
     table = domain.table('tasks');
-    const pages = new Map(), budget = AbortSignal.timeout(5000);
+    const pages = new Map();
     const history = id => {
       if (!pages.has(id)) pages.set(id, Promise.resolve().then(async () => {
-        if (!ctx.sessionController.events || budget.aborted) return [];
-        const page = await ctx.sessionController.events({ address:{ kind:'session', sessionId:id }, maxMessages:48 }, budget);
+        if (typeof ctx.sessionController?.events !== 'function') return [];
+        const page = await ctx.sessionController.events({ address:{ kind:'session', sessionId:id }, maxMessages:48 }, AbortSignal.timeout(5000));
         return page.records;
       }).catch(() => []));
       return pages.get(id);
@@ -95,11 +115,13 @@ export function mountCollab(ctx) {
       try {
         const task = hydrate(taskRecordSchema.parse(plain(raw)));
         if (task.id !== key) continue;
+        const requestCountBefore = raw && typeof raw.requests === 'object' && raw.requests !== null ? Object.keys(raw.requests).length : 0;
         const changed = await recover(task, history);
         tasks.set(key, task);
-        if (changed) await table.put(key, plain(task));
+        if (changed || requestCountBefore > COLLAB_RETENTION.maxRequests) await table.put(key, plain(task));
       } catch { warn('ignored an invalid stored task record'); }
     }
+    await trimTasks();
   }).catch(error => { unavailable = true; warn('task storage could not be opened: ' + String(error?.code ?? error?.name ?? 'error')); });
   const ready = async () => { await opening; if (unavailable || !table) throw new CollabError('COLLAB_UNAVAILABLE', 'collaboration task storage is unavailable'); };
   const requireEnabled = () => { if (stopped) throw new CollabError('COLLAB_UNAVAILABLE', 'collaboration task storage is unavailable'); };
@@ -233,7 +255,7 @@ export function mountCollab(ctx) {
         const task = createTask({ id, initiator:caller, executor:input.target, input, now, eventId, project });
         const delivery = newDelivery({ messageId, eventId, from:caller, to:input.target, now });
         task.deliveries[messageId] = delivery;
-        await persist(task); tasks.set(id, task);
+        await persist(task); tasks.set(id, task); await trimTasks(new Set([id]));
         await deliver(task, delivery, assignmentText(task), caller);
         return { task_id:id, rev:1, delivery:plain(delivery) };
       });
@@ -292,6 +314,7 @@ export function mountCollab(ctx) {
         const result = { task_id:next.id, rev:next.rev, event_id:eventId, status:next.status, scope_version:next.scopeVersion,
           delivery:delivery ? plain(delivery) : { state:'not_required' } };
         next.requests[key] = { fingerprint, result:plain(result) };
+        trimRequests(next);
         await persist(next); tasks.set(next.id, next); notifyWaiters(next.id);
         if (delivery) {
           await deliver(next, delivery, text, caller);

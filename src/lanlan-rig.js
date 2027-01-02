@@ -143,7 +143,7 @@ function pose(seconds,report=0,elapsed=seconds,custom=null,work=0) {
 
 // Facial curves are drawn in local head coordinates. Articulated depth surface, orthographic projection.
 function renderer(canvas,base) {
- const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false,preserveDrawingBuffer:true})
+ const gl=canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false})
  if(!gl)throw Error('WebGL 2 unavailable. Use the supplied transparent WebP.')
  const skin=document.createElement('canvas')
  skin.width=canvas.width>340?960:480;skin.height=skin.width*1506/960;
@@ -198,27 +198,45 @@ function renderer(canvas,base) {
  const fs=`#version 300 es
  precision highp float;uniform sampler2D skin;in vec2 uv;out vec4 outColor;
  void main(){outColor=texture(skin,uv);}`
- const program=gl.createProgram()
- for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
+ let program=null,tex=null,torso=null,fins=null,ok=false,lastFace=''
+ function build(){
+  program=gl.createProgram()
+  for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
    const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh)
    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh))
    gl.attachShader(program,sh);gl.deleteShader(sh)
+  }
+  gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+  gl.useProgram(program)
+  torso=gl.getUniformLocation(program,'torso');fins=gl.getUniformLocation(program,'fins')
+  tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex)
+  for(const target of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,target,gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,skin.width,skin.height,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+  lastFace=''
  }
- gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
- gl.useProgram(program)
- const torso=gl.getUniformLocation(program,'torso'),fins=gl.getUniformLocation(program,'fins')
- const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex)
- for(const target of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,target,gl.CLAMP_TO_EDGE)
- gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
- gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true)
- gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,skin.width,skin.height,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
- const paint=p=>{
-   face(p);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,skin);gl.generateMipmap(gl.TEXTURE_2D)
-   gl.uniform4f(torso,p.breath,p.sway,p.turn,p.nod)
-   gl.uniform4f(fins,p.flow,p.work,p.fluke,p.flick)
-   gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,64*100*6)
+ build();ok=true
+ // DEV-113 perf: only the articulated face needs a 2D redraw + texture upload + mipmap. Body/tail motion stays
+ // purely in vertex uniforms, so unchanged (quantized) face poses skip the upload entirely while idle.
+ const faceKeyOf=p=>[p.look,p.blink,p.brow,p.mouth,p.round].map(v=>Math.round((Number(v)||0)*60)).concat([Math.round((Number(p.sweep)||0)*3),Math.round((Number(p.lift)||0)*3)]).join(',')
+ const paint=(p,now)=>{
+  if(!ok||(typeof gl.isContextLost==='function'&&gl.isContextLost()))return
+  const key=faceKeyOf(p)
+  if(key!==lastFace){
+   face(p);gl.bindTexture(gl.TEXTURE_2D,tex);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,skin);gl.generateMipmap(gl.TEXTURE_2D)
+   lastFace=key
+  }
+  gl.uniform4f(torso,p.breath,p.sway,p.turn,p.nod)
+  gl.uniform4f(fins,p.flow,p.work,p.fluke,p.flick)
+  gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,64*100*6)
  }
- paint.destroy=()=>{gl.deleteTexture(tex);gl.deleteProgram(program)}
+ const onLost=e=>{try{if(e&&typeof e.preventDefault==='function')e.preventDefault()}catch(_){}ok=false}
+ const onRestored=()=>{try{build();ok=true}catch(_){ok=false}}
+ canvas.addEventListener('webglcontextlost',onLost,false)
+ canvas.addEventListener('webglcontextrestored',onRestored,false)
+ paint.isContextLost=()=>!ok||(typeof gl.isContextLost==='function'&&Boolean(gl.isContextLost()))
+ paint.destroy=()=>{try{canvas.removeEventListener('webglcontextlost',onLost,false);canvas.removeEventListener('webglcontextrestored',onRestored,false)}catch(_){}ok=false;try{gl.deleteTexture(tex);gl.deleteProgram(program)}catch(_){}}
  return paint
 }
 
@@ -252,25 +270,30 @@ function timeline(){
   }
  }
 }
-function mount(canvas,base){
+function mount(canvas,base,options){
  const paint=renderer(canvas,base),track=timeline()
  let running=true,seconds=0,then=null,frame=0
- function draw(){paint(track.sample(seconds))}
+ const lost=()=>paint.isContextLost()
+ function draw(ms){if(lost())return;paint(track.sample(seconds),ms)}
  function tick(ms){
-   if(!running||document.hidden)return
+   if(!running||document.hidden||lost())return
    if(then!==null)seconds+=Math.min((ms-then)/1000,.05)
-   then=ms;draw();frame=requestAnimationFrame(tick)
+   then=ms;draw(ms);frame=requestAnimationFrame(tick)
  }
- function sync(){cancelAnimationFrame(frame);then=null;if(running&&!document.hidden)frame=requestAnimationFrame(tick)}
- document.addEventListener('visibilitychange',sync);draw();sync()
+ function sync(){cancelAnimationFrame(frame);frame=0;then=null;if(running&&!document.hidden&&!lost())frame=requestAnimationFrame(tick)}
+ function onLost(){cancelAnimationFrame(frame);frame=0;then=null;try{if(options&&typeof options.onContextLost==='function')options.onContextLost()}catch(_){}}
+ function onRestored(){then=null;sync();try{if(!lost()&&options&&typeof options.onContextRestored==='function')options.onContextRestored()}catch(_){}}
+ document.addEventListener('visibilitychange',sync)
+ canvas.addEventListener('webglcontextlost',onLost,false)
+ canvas.addEventListener('webglcontextrestored',onRestored,false)
+ draw(0);sync()
  return {
   setBusy(on){track.task(seconds,on)},
   setReporting(on){track.report(seconds,on)},
   setMouth(open,round=0){track.mouth(seconds,open,round)},
   pause(){running=false;sync()},play(){running=true;sync()},
-  destroy(){running=false;sync();document.removeEventListener('visibilitychange',sync);paint.destroy()}
+  destroy(){running=false;sync();document.removeEventListener('visibilitychange',sync);canvas.removeEventListener('webglcontextlost',onLost,false);canvas.removeEventListener('webglcontextrestored',onRestored,false);paint.destroy()}
  }
 }
-
 global.Lanlan={mount,renderer,pose,timeline};
 })(window);

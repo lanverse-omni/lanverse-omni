@@ -4,6 +4,7 @@ export const STATUSES = Object.freeze(['queued','running','waiting_answer','bloc
 export const TERMINAL = new Set(['accepted','declined','cancelled']);
 export const UPDATE_KINDS = Object.freeze(['claim','decline','question','answer','progress','blocked','report','request_changes','approve','cancel','note','revise','ack_scope']);
 export const MAX = Object.freeze({ requestId:200, goal:4000, scope:8000, acceptance:30, acceptanceItem:2000, body:16000, evidence:50, evidenceItem:1000, reportId:120, candidate:500, unverified:50, unverifiedItem:500, events:500 });
+export const COLLAB_RETENTION = Object.freeze({ maxTasks:1000, maxRequests:512 });
 
 export class CollabError extends Error {
   constructor(code, message, details = {}) {
@@ -220,7 +221,21 @@ export function hydrate(task) {
     }
     task.reportIds = [...new Set(task.reportIds)]; task.indexedReports = true;
   }
+  trimRequests(task);
   return task;
+}
+
+// Per-task idempotency keys are bounded: keep the most recent window and evict oldest insertions.
+export function trimRequests(task) {
+  if (!record(task.requests)) return false;
+  const keys = Object.keys(task.requests);
+  if (keys.length <= COLLAB_RETENTION.maxRequests) return false;
+  let count = keys.length;
+  for (const key of keys) {
+    if (count <= COLLAB_RETENTION.maxRequests) break;
+    delete task.requests[key]; count--;
+  }
+  return true;
 }
 
 function trim(task) {

@@ -1,4 +1,4 @@
-// DEV-116 · 1.0.2 explicit user-enabled event automation (ONLY inbox notifications + pending-confirmation drafts).
+// DEV-116 · 1.1.3 explicit user-enabled event automation (ONLY inbox notifications + pending-confirmation drafts).
 // No model calls, no network, no auto message/send, no project writes, no shell responses, no time/period schedules.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -174,9 +174,10 @@ export function createEventRuleService(ctx,options={}){
   emit();return item;}
  function publicRule(r){return JSON.parse(JSON.stringify(r));}
  function resolveWorkspaceForSession(sid){try{for(const w of workspaces()){if(Array.isArray(w.sessionIds)&&w.sessionIds.includes(sid))return w.id;}}catch{}return null;}
- const api={
-  status(){load();const enabled=state.rules.filter(r=>r.enabled).length;const watcherErrors=[];for(const [wid,st] of fileWatchers)if(st.error)watcherErrors.push({workspaceId:wid,kind:'file',error:st.error});for(const [wid,st] of gitWatchers)if(st.error)watcherErrors.push({workspaceId:wid,kind:'git',error:st.error});return {ok:true,schema:EVENT_RULE_SCHEMA,ready,degraded,error:errorCode,stats:{...stats,skippedRules:stats.skippedRules||0},rules:{total:state.rules.length,enabled,paused:state.rules.length-enabled},inbox:{total:state.inbox.length,unread:state.inbox.filter(x=>!x.read).length},watchers:{file:fileWatchers.size,git:gitWatchers.size,session:Boolean(sessionHookWanted)},watcherErrors,pending:totalPending(),limits};},
-  list(){load();const rules=state.rules.map(r=>{const x=publicRule(r);const rr=runtime.get(r.id);if(rr&&rr.buffer.length)x.pending=rr.buffer.length;return x;});return {ok:true,rules};},
+  const workspaceMatch=(item,workspaceId)=>workspaceId===undefined||((item?.workspaceId||'')===workspaceId);
+  const api={
+  status(){load();const enabled=state.rules.filter(r=>r.enabled).length;const watcherErrors=[];for(const [wid,st] of fileWatchers){const truncated=st.truncated===true;const baselineComplete=st.baselineComplete!==false;if(st.error)watcherErrors.push({workspaceId:wid,kind:'file',error:st.error,truncated,baselineComplete});else if(truncated||!baselineComplete)watcherErrors.push({workspaceId:wid,kind:'file',error:truncated?'SCAN_TRUNCATED':'BASELINE_INCOMPLETE',truncated,baselineComplete});}for(const [wid,st] of gitWatchers)if(st.error)watcherErrors.push({workspaceId:wid,kind:'git',error:st.error});return {ok:true,schema:EVENT_RULE_SCHEMA,ready,degraded,error:errorCode,stats:{...stats,skippedRules:stats.skippedRules||0},rules:{total:state.rules.length,enabled,paused:state.rules.length-enabled},inbox:{total:state.inbox.length,unread:state.inbox.filter(x=>!x.read).length},watchers:{file:fileWatchers.size,git:gitWatchers.size,session:Boolean(sessionHookWanted)},watcherErrors,pending:totalPending(),limits};},
+  list(workspaceId){load();const rules=state.rules.filter(r=>workspaceMatch(r,workspaceId)).map(r=>{const x=publicRule(r);const rr=runtime.get(r.id);if(rr&&rr.buffer.length)x.pending=rr.buffer.length;return x;});return {ok:true,rules};},
   create(input){load();if(state.rules.length>=limits.maxRules)throw err('RULE_LIMIT_REACHED','event rule limit reached');const rule=normalizeRule(input,null,now(),limits);validateTargetsSync(rule);const result=tx(()=>{state.rules.push(rule);appendAudit('rule-created',{ruleId:rule.id,workspaceId:rule.workspaceId||undefined});return {ok:true,rule:publicRule(rule)};});syncWatchers();return result;},
   update(id,patch){load();const idx=state.rules.findIndex(r=>r.id===id);if(idx<0)throw err('RULE_NOT_FOUND','rule not found');const old=state.rules[idx],p=isObj(patch)?patch:{};if(p.id!==undefined&&p.id!==id)throw err('INVALID_RULE','rule id cannot change');const merged={...p};for(const k of ['trigger','conditions','limits','action'])if(isObj(p[k]))merged[k]={...old[k],...p[k]};const updated=normalizeRule(merged,old,now(),limits);updated.id=id;validateTargetsSync(updated);const result=tx(()=>{state.rules[idx]=updated;clearRuleRuntime(id);appendAudit('rule-updated',{ruleId:id,workspaceId:updated.workspaceId||undefined});return {ok:true,rule:publicRule(updated)};});syncWatchers();return result;},
   setEnabled(id,enabled,kind){load();const rule=ruleById(id);if(rule.enabled===enabled)return {ok:true,rule:publicRule(rule),unchanged:true};const result=tx(()=>{rule.enabled=enabled;clearRuleRuntime(id);appendAudit(kind,{ruleId:id,workspaceId:rule.workspaceId||undefined});return {ok:true,rule:publicRule(rule)};});syncWatchers();return result;},
@@ -185,10 +186,10 @@ export function createEventRuleService(ctx,options={}){
   delete(id){load();const idx=state.rules.findIndex(r=>r.id===id);if(idx<0)throw err('RULE_NOT_FOUND','rule not found');const rule=state.rules[idx];const result=tx(()=>{state.rules.splice(idx,1);clearRuleRuntime(id);appendAudit('rule-deleted',{ruleId:id,workspaceId:rule.workspaceId||undefined});return {ok:true,deleted:id};});syncWatchers();return result;},
   test(input){load();const a=isObj(input)?input:{};const rule=ruleById(a.id);const sample=isObj(a.sample)?a.sample:a;let evt;if(rule.trigger.type==='file'){const rel=typeof sample.path==='string'?sample.path:'';if(!rel||rel.includes('\\')||rel.startsWith('/')||rel.includes('\0')||rel.split('/').some(x=>x==='.'||x==='..'||x==='')||eventPathExcluded(rel,false))return {ok:true,dryRun:true,ruleId:rule.id,matched:false,wouldNotify:false,reason:'PATH_NOT_ELIGIBLE'};evt={type:'file',workspaceId:rule.workspaceId,change:['create','modify','delete'].includes(sample.change)?sample.change:'modify',path:rel,extension:path.extname(rel).toLowerCase()};}else if(rule.trigger.type==='session'){evt={type:'session',workspaceId:rule.workspaceId||undefined,sessionId:typeof sample.sessionId==='string'?sample.sessionId:(rule.trigger.sessionId||''),state:['completed','failed','waiting'].includes(sample.state)?sample.state:'completed',change:'turn-end'};}else{evt={type:'git',workspaceId:rule.workspaceId,change:sample.change==='branch'?'branch':'status',branch:typeof sample.branch==='string'?sample.branch:'main',previousBranch:typeof sample.previousBranch==='string'?sample.previousBranch:'main'};}
    const matched=ruleMatches({...rule,enabled:true},evt);const r=runtime.get(rule.id);const t=now();const cooldown=Boolean(r&&r.lastNotifiedAt&&t-r.lastNotifiedAt<rule.cooldownMs);return {ok:true,dryRun:true,ruleId:rule.id,wouldNotify:Boolean(matched&&rule.enabled&&!cooldown),matched,enabled:rule.enabled,cooldownActive:cooldown,action:rule.action.type,note:'No inbox item, audit entry, timer or project write was produced.'};},
-  inbox(input={}){load();const a=isObj(input)?input:{};const unreadOnly=a.unreadOnly===true;const limit=Number.isInteger(a.limit)&&a.limit>0?Math.min(a.limit,500):200;const items=state.inbox.filter(x=>!unreadOnly||!x.read).slice(-limit).reverse();return {ok:true,items,total:state.inbox.length,unread:state.inbox.filter(x=>!x.read).length};},
-  markRead(input={}){load();const a=isObj(input)?input:{};const ids=Array.isArray(a.ids)?new Set(a.ids.filter(validId)):null;if(!a.all&&!ids)throw err('IDS_REQUIRED','provide ids[] or all:true');const result=tx(()=>{let changed=0;const t=now();for(const item of state.inbox){if(item.read)continue;if(a.all||ids.has(item.id)){item.read=true;item.readAt=t;changed++;}}if(changed)appendAudit('inbox-read',{count:changed});return {ok:true,changed,unread:state.inbox.filter(x=>!x.read).length};});if(result.changed)emit();return result;},
-  clearInbox(input={}){load();if(input?.confirm!==true)throw err('CONFIRM_REQUIRED','clearInbox requires explicit confirm:true');const result=tx(()=>{const removed=state.inbox.length;state.inbox=[];appendAudit('inbox-cleared',{count:removed});return {ok:true,cleared:removed};});emit();return result;},
-  audit(input={}){load();const limit=Number.isInteger(input?.limit)&&input.limit>0?Math.min(input.limit,1000):200;return {ok:true,entries:state.audit.slice(-limit).reverse(),total:state.audit.length};},
+  inbox(input={},workspaceId){load();const a=isObj(input)?input:{};const unreadOnly=a.unreadOnly===true;const limit=Number.isInteger(a.limit)&&a.limit>0?Math.min(a.limit,500):200;const scoped=state.inbox.filter(x=>workspaceMatch(x,workspaceId));const items=scoped.filter(x=>!unreadOnly||!x.read).slice(-limit).reverse();return {ok:true,items,total:scoped.length,unread:scoped.filter(x=>!x.read).length};},
+  markRead(input={},workspaceId){load();const a=isObj(input)?input:{};const ids=Array.isArray(a.ids)?new Set(a.ids.filter(validId)):null;if(!a.all&&!ids)throw err('IDS_REQUIRED','provide ids[] or all:true');const result=tx(()=>{let changed=0;const t=now();for(const item of state.inbox){if(item.read)continue;if(!workspaceMatch(item,workspaceId))continue;if(a.all||ids.has(item.id)){item.read=true;item.readAt=t;changed++;}}if(changed)appendAudit('inbox-read',{count:changed,...(workspaceId?{workspaceId}:{})});return {ok:true,changed,unread:state.inbox.filter(x=>!x.read&&workspaceMatch(x,workspaceId)).length};});if(result.changed)emit();return result;},
+  clearInbox(input={},workspaceId){load();if(input?.confirm!==true)throw err('CONFIRM_REQUIRED','clearInbox requires explicit confirm:true');const result=tx(()=>{let removed=0;const kept=[];for(const item of state.inbox){if(workspaceMatch(item,workspaceId))removed++;else kept.push(item);}state.inbox=kept;appendAudit('inbox-cleared',{count:removed,...(workspaceId?{workspaceId}:{})});return {ok:true,cleared:removed};});emit();return result;},
+  audit(input={},workspaceId){load();const limit=Number.isInteger(input?.limit)&&input.limit>0?Math.min(input.limit,1000):200;const scoped=state.audit.filter(e=>workspaceId===undefined||e.workspaceId===workspaceId);return {ok:true,entries:scoped.slice(-limit).reverse(),total:scoped.length};},
   context(){load();return {ok:true,workspaces:workspaces().map(w=>({id:w.id,title:cleanText(String(w.title||''),120)})),limits};}
  };
  function scanNow(wid){const st=fileWatchers.get(wid);if(st&&!st.closed)scanWatcher(st);}
@@ -199,7 +200,7 @@ export function createEventRuleService(ctx,options={}){
 }
 
 function eventError(e){const code=e?.code&&typeof e.code==='string'?e.code:'INTERNAL';return {ok:false,error:code,message:String(e?.message||code)};}
-function eventHttpStatus(code){if(code==='FORBIDDEN_OWNER_ORDINARY_REQUIRED'||code==='FORBIDDEN_SESSION_TARGET')return 403;if(code==='RULE_NOT_FOUND')return 404;if(code==='RULE_LIMIT_REACHED')return 409;if(code==='PERSIST_FAILED'||code==='STATE_UNAVAILABLE')return 503;if(code==='INTERNAL')return 500;return 400;}
+function eventHttpStatus(code){if(code==='FORBIDDEN_OWNER_ORDINARY_REQUIRED'||code==='FORBIDDEN_SESSION_TARGET'||code==='NO_WORKSPACE'||code==='WORKSPACE_MISMATCH')return 403;if(code==='RULE_NOT_FOUND')return 404;if(code==='RULE_LIMIT_REACHED')return 409;if(code==='PERSIST_FAILED'||code==='STATE_UNAVAILABLE')return 503;if(code==='INTERNAL')return 500;return 400;}
 export function mountEventRules(ctx,options={}){
  if(!ctx)return null;
  const svc=createEventRuleService(ctx,options);
@@ -212,22 +213,47 @@ export function mountEventRules(ctx,options={}){
  }catch(_) {}
  function ruleInputFrom(a){const out={};if(isObj(a.rule))Object.assign(out,a.rule);for(const k of ['name','workspaceId','trigger','conditions','cooldownMs','debounceMs','dedupeMs','limits','enabled'])if(a[k]!==undefined)out[k]=a[k];if(a.ruleAction!==undefined)out.action=a.ruleAction;else if(a.actionConfig!==undefined)out.action=a.actionConfig;return out;}
  async function validateSessionTarget(trigger){if(trigger&&trigger.type==='session'&&trigger.sessionId&&!(await svc.authorizeOwnerOrdinary(trigger.sessionId)))throw err('FORBIDDEN_SESSION_TARGET','session target must be a known ordinary owner session');}
- async function ownerBootstrap(){let sessionId=null;try{const rows=await ctx.sessionQuery?.listSessions?.();for(const row of Array.isArray(rows)?rows:[]){const h=row.header||row;const id=h.id||row.id;if(!validId(id))continue;if(h.origin==='subagent'||h.origin==='side'||h.parentSession||row.parentSession||h.parentSessionId||row.parentSessionId||row.isSideChat)continue;sessionId=id;}}catch{}return sessionId?{sessionId,workspaceId:svc.resolveWorkspaceForSession(sessionId)||null}:{sessionId:null,workspaceId:null};}
+ async function ownerBootstrap(){let sessionId=null,fallback=null,hasWorkspace=false;try{const rows=await ctx.sessionQuery?.listSessions?.();for(const row of Array.isArray(rows)?rows:[]){const h=row.header||row;const id=h.id||row.id;if(!validId(id))continue;if(h.origin==='subagent'||h.origin==='side'||h.parentSession||row.parentSession||h.parentSessionId||row.parentSessionId||row.isSideChat)continue;if(fallback===null)fallback=id;if(svc.resolveWorkspaceForSession(id)){sessionId=id;hasWorkspace=true;}}}catch{}if(!hasWorkspace)sessionId=fallback;return sessionId?{sessionId,workspaceId:svc.resolveWorkspaceForSession(sessionId)||null}:{sessionId:null,workspaceId:null};}
  async function dispatch(action,a,caller){
   const input=isObj(a)?a:{};
   if(action==='status')return svc.api.status();
-  if(action==='list')return svc.api.list();
   if(action==='context'){const boot=await ownerBootstrap();return {...svc.api.context(),...boot};}
-  if(action==='create'){const r=ruleInputFrom(input);if(!r.workspaceId&&r.trigger&&r.trigger.type==='session'){const w=svc.resolveWorkspaceForSession(caller);if(w)r.workspaceId=w;}await validateSessionTarget(r.trigger);return svc.api.create(r);}
-  if(action==='update'){if(!validId(input.id))throw err('INVALID_RULE','invalid rule id');const current=svc.api.list().rules.find(x=>x.id===input.id);if(!current)throw err('RULE_NOT_FOUND','rule not found');const p=ruleInputFrom(input);let eff=current.trigger;if(p.trigger&&isObj(p.trigger))eff={...current.trigger,...p.trigger};await validateSessionTarget(eff);return svc.api.update(input.id,p);}
-  if(action==='pause'){if(!validId(input.id))throw err('INVALID_RULE','invalid rule id');return svc.api.pause(input.id);}
-  if(action==='resume'){if(!validId(input.id))throw err('INVALID_RULE','invalid rule id');return svc.api.resume(input.id);}
-  if(action==='delete'){if(!validId(input.id))throw err('INVALID_RULE','invalid rule id');return svc.api.delete(input.id);}
-  if(action==='test')return svc.api.test({id:input.id,sample:isObj(input.sample)?input.sample:{path:input.path,change:input.change,sessionId:input.sessionId,state:input.state,branch:input.branch,previousBranch:input.previousBranch}});
-  if(action==='inbox')return svc.api.inbox({unreadOnly:input.unreadOnly===true,limit:input.limit});
-  if(action==='markRead')return svc.api.markRead({ids:input.ids,all:input.all===true});
-  if(action==='clearInbox')return svc.api.clearInbox({confirm:input.confirm===true});
-  if(action==='audit')return svc.api.audit({limit:input.limit});
+  const callerWorkspace=()=>svc.resolveWorkspaceForSession(caller);
+  const requireWorkspace=()=>{const w=callerWorkspace();if(!w)throw err('NO_WORKSPACE','the calling session must belong to a workspace');return w;};
+  const ruleForCaller=id=>{if(!validId(id))throw err('INVALID_RULE','invalid rule id');const rule=svc.api.list().rules.find(x=>x.id===id);if(!rule)throw err('RULE_NOT_FOUND','rule not found');const w=requireWorkspace();if((rule.workspaceId||'')!==w)throw err('WORKSPACE_MISMATCH','the rule belongs to a different workspace');return rule;};
+  if(action==='list')return svc.api.list(requireWorkspace());
+  if(action==='inbox')return svc.api.inbox({unreadOnly:input.unreadOnly===true,limit:input.limit},requireWorkspace());
+  if(action==='markRead')return svc.api.markRead({ids:input.ids,all:input.all===true},requireWorkspace());
+  if(action==='clearInbox')return svc.api.clearInbox({confirm:input.confirm===true},requireWorkspace());
+  if(action==='audit')return svc.api.audit({limit:input.limit},requireWorkspace());
+  if(action==='create'){
+   const w=requireWorkspace();
+   const r=ruleInputFrom(input);
+   if((r.workspaceId===undefined||r.workspaceId===null||r.workspaceId==='')&&r.trigger&&r.trigger.type==='session')r.workspaceId=w;
+   if(r.workspaceId!==undefined&&r.workspaceId!==null&&r.workspaceId!==''&&r.workspaceId!==w){
+    const known=svc.api.context().workspaces.some(x=>x.id===r.workspaceId);
+    if(known)throw err('WORKSPACE_MISMATCH','rule workspaceId must match the calling session workspace');
+   }
+   await validateSessionTarget(r.trigger);
+   return svc.api.create(r);
+  }
+  if(action==='update'){
+   if(!validId(input.id))throw err('INVALID_RULE','invalid rule id');
+   const w=requireWorkspace();
+   const current=svc.api.list().rules.find(x=>x.id===input.id);if(!current)throw err('RULE_NOT_FOUND','rule not found');
+   if((current.workspaceId||'')!==w)throw err('WORKSPACE_MISMATCH','the rule belongs to a different workspace');
+   const p=ruleInputFrom(input);
+   if(p.workspaceId!==undefined&&(p.workspaceId||'')!==w){
+    if(p.workspaceId===''||p.workspaceId===null||(typeof p.workspaceId==='string'&&svc.api.context().workspaces.some(x=>x.id===p.workspaceId)))throw err('WORKSPACE_MISMATCH','rule workspaceId must match the calling session workspace');
+   }
+   let eff=current.trigger;if(p.trigger&&isObj(p.trigger))eff={...current.trigger,...p.trigger};
+   await validateSessionTarget(eff);
+   return svc.api.update(input.id,p);
+  }
+  if(action==='pause'){ruleForCaller(input.id);return svc.api.pause(input.id);}
+  if(action==='resume'){ruleForCaller(input.id);return svc.api.resume(input.id);}
+  if(action==='delete'){ruleForCaller(input.id);return svc.api.delete(input.id);}
+  if(action==='test'){ruleForCaller(input.id);return svc.api.test({id:input.id,sample:isObj(input.sample)?input.sample:{path:input.path,change:input.change,sessionId:input.sessionId,state:input.state,branch:input.branch,previousBranch:input.previousBranch}});}
   throw err('UNKNOWN_ACTION','unknown event rule action');
  }
  const toolDef={name:EVENT_RULE_TOOL,description:'Owner ordinary-session tool for explicitly user-enabled local event automation (rules triggered by file metadata changes in a controlled workspace, ordinary owner session turn state, or read-only local git status). Safe actions only: write an Omni-owned inbox notification or a pending-confirmation draft that the user must view/copy/confirm; never calls a model, never sends messages or network requests, never writes project files, never executes shell commands in response, never schedules by time. Default: no rules, no watchers, no timers. Actions: status, list, create, update, pause, resume, delete, test (dry run, no side effects), inbox, markRead, clearInbox (confirm:true), audit. Rules are persisted under DSH_HOME only when the owner explicitly creates them.',host:'independent',parameters:{type:'object',additionalProperties:false,properties:{action:{type:'string',enum:EVENT_RULE_ACTIONS},id:{type:'string'},name:{type:'string'},workspaceId:{type:'string'},trigger:{type:'object',additionalProperties:true},conditions:{type:'object',additionalProperties:true},ruleAction:{type:'object',additionalProperties:true},cooldownMs:{type:'number'},debounceMs:{type:'number'},dedupeMs:{type:'number'},limits:{type:'object',additionalProperties:true},enabled:{type:'boolean'},ids:{type:'array',items:{type:'string'}},all:{type:'boolean'},confirm:{type:'boolean'},unreadOnly:{type:'boolean'},limit:{type:'number'},sample:{type:'object',additionalProperties:true}},required:['action']},output:{schema:{type:'object',additionalProperties:true},render:(_a,v)=>[{type:'text',text:'[EVENT RULE] '+JSON.stringify(v)}]},execute:async(args,exec)=>{try{const a=isObj(args)?args:{};const caller=exec?.agent?.id;if(!(await svc.authorizeOwnerOrdinary(caller)))return {ok:false,error:'FORBIDDEN_OWNER_ORDINARY_REQUIRED',schema:EVENT_RULE_SCHEMA};return await dispatch(a.action,a,caller);}catch(e){return {...eventError(e),schema:EVENT_RULE_SCHEMA};}}};

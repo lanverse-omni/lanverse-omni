@@ -1,11 +1,12 @@
-/* DEV-113 · bilingual product copy for the 1.0.2 website-like Omni home. */
+/* DEV-113 · bilingual product copy for the 1.1.3 website-like Omni home. */
 const OMNI036_CONTENT = {
   zh: {
-    brand:'Lanverse Omni', version:'v1.0.2', eyebrow:'LOCAL-FIRST AI COMPANION',
+    brand:'Lanverse Omni', version:'v1.1.3', eyebrow:'LOCAL-FIRST AI COMPANION',
     heroTitleA:'把每一次对话，', heroTitleB:'变成顺手的日常。',
     lede:'八项本地能力开箱即用，少一点重复，多一点从容。',
     heroArtTags:['实时用量','本地记忆','跨窗口协作'],
-    chips:['v1.0.2','DSH 0.4 兼容','本地优先'],
+    chips:['v1.1.3','DSH 0.4 兼容','本地优先'],
+    updateBadge:'发现新版本', updateAria:'发现新版本 v{v}。只读更新检查：不会自动安装或重启，不会发送本地数据。点击在新标签页打开 GitHub Releases 页面。', updateHint:'只读更新检查 · 不会自动安装或重启 · 不会发送本地数据',
     selfCheck:'运行状态自检', explore:'探索 8 项能力',
     nav:[['om36-overview','概览'],['om36-features','功能'],['om36-settings','设置'],['om36-safety','安全']],
     navLabel:'页面分区导航',
@@ -29,11 +30,12 @@ const OMNI036_CONTENT = {
     backup:{kicker:'PREFERENCES BACKUP', title:'偏好设置备份与恢复', meta:'仅涵盖 Omni 管理的显示偏好', diff:'恢复后将更改', noDiff:'备份与当前显示偏好一致。', safety:'只恢复 Omni 管理的显示偏好：会话名称与刷新节奏。不涉及记忆、历史、技能或账户。', confirm:'我已核对以上差异，确认恢复这些显示偏好', cancel:'取消', restore:'恢复这份备份', restoring:'正在恢复…', restored:'已恢复并核验，显示偏好已生效。', failed:'恢复未完成，请重试。', close:'关闭偏好备份'}
   },
   en: {
-    brand:'Lanverse Omni', version:'v1.0.2', eyebrow:'LOCAL-FIRST AI COMPANION',
-    heroTitleA:'Make every conversation', heroTitleB:'feel effortless.',
+    brand:'Lanverse Omni', version:'v1.1.3', eyebrow:'LOCAL-FIRST AI COMPANION',
+    heroTitleA:'Make every conversation ', heroTitleB:'feel effortless.',
     lede:'Eight local capabilities, ready out of the box — less busywork, more calm.',
     heroArtTags:['Live usage','Local memory','Cross-window'],
-    chips:['v1.0.2','DSH 0.4 ready','Local-first'],
+    chips:['v1.1.3','DSH 0.4 ready','Local-first'],
+    updateBadge:'Update available', updateAria:'Update available v{v}. Read-only update check: it never auto-installs or restarts, and never sends local data. Click to open the GitHub Releases page in a new tab.', updateHint:'Read-only update check · never auto-installs or restarts · never sends local data',
     selfCheck:'Run status check', explore:'Explore 8 capabilities',
     nav:[['om36-overview','Overview'],['om36-features','Features'],['om36-settings','Settings'],['om36-safety','Safety']],
     navLabel:'Page section navigation',

@@ -13,6 +13,7 @@ export let memoryBackupAccess = null;const MEMORY_BACKUP_ACCESS_KEY=Symbol.for('
 export const MEMORY_SECTION_NAME = 'lanverse-omni:memory:v1';
 export const MEMORY_SECTION_ORDER = 450;
 export const MEMORY_QUERY_TTL_MS = 5 * 60 * 1000; // runtime-only query words expire; no persistence, no logs
+export const MEMORY_RETENTION = Object.freeze({ maxCursors:1000, cursorTtlMs:30 * 24 * 60 * 60 * 1000 });
 
 const LOSSLESS_CODEC = { parse(value) { return value; } };
 const LEGACY_DOMAIN = { name: 'lanverse_project_memory', version: 1, layout: 'per-record', tables: { workspaces: { valueSchema: LOSSLESS_CODEC } } };
@@ -33,6 +34,7 @@ export function mountMemory(ctx) {
   let v2Domain = null, memTable = null, tombTable = null, cursorTable = null, metaTable = null;
   let stopped = false;
   let v2 = freshV2();
+  const tombstoneFingerprintCounts = new Map(); // sourceFingerprint -> number of live tombstones referencing it
   const requestWords = new Map(); // runtime-only current-turn words for local recall ranking; never persisted, logged, or exposed raw in results
   const stats = freshStats();
   let tail = Promise.resolve();
@@ -44,6 +46,32 @@ export function mountMemory(ctx) {
   function freshV2() { return { ready: false, degraded: false, errorCode: null, corruptCount: 0, records: new Map(), tombstones: new Map(), cursors: new Map(), active: [], autoEnabled: true, imported: null, suppressed: new Set() }; }
   function freshStats() { return { eventsSeen: 0, eventsQueued: 0, processed: 0, captured: 0, duplicates: 0, skipped: Object.create(null), writeErrors: 0, cursorErrors: 0, catchupErrors: 0, catchupSessions: 0, catchupSkipped: null, lastEventAt: null, lastCaptureAt: null, lastSkip: null, legacyImported: 0, legacyErrors: 0, sectionRegistered: false, listenerRegistered: false }; }
   function rebuildActive() { v2.active = [...v2.records.values()].filter(r => r.state === 'active' && !v2.suppressed.has(r.id)); }
+  function indexTombstone(tomb) { for (const fp of Array.isArray(tomb?.sourceFingerprints) ? tomb.sourceFingerprints : []) tombstoneFingerprintCounts.set(fp, (tombstoneFingerprintCounts.get(fp) || 0) + 1); }
+  function unindexTombstone(tomb) {
+    for (const fp of Array.isArray(tomb?.sourceFingerprints) ? tomb.sourceFingerprints : []) {
+      const count = (tombstoneFingerprintCounts.get(fp) || 0) - 1;
+      if (count > 0) tombstoneFingerprintCounts.set(fp, count); else tombstoneFingerprintCounts.delete(fp);
+    }
+  }
+  async function deleteTombstoneRecord(id) {
+    try { await tombTable.delete(id); } catch (error) { warn('tombstone-evict:' + codeOf(error, 'error')); }
+  }
+  async function trimTombstones() {
+    if (v2.tombstones.size <= LIMITS.maxTombstones) return;
+    const ordered = [...v2.tombstones.values()].sort((a, b) => (a.deletedAt || 0) - (b.deletedAt || 0) || String(a.id).localeCompare(String(b.id)));
+    let remaining = v2.tombstones.size;
+    for (const tomb of ordered) {
+      if (remaining <= LIMITS.maxTombstones) break;
+      await deleteTombstoneRecord(tomb.id);
+      unindexTombstone(tomb); v2.tombstones.delete(tomb.id); remaining--;
+    }
+  }
+  async function rememberTombstone(tomb) {
+    const previous = v2.tombstones.get(tomb.id);
+    if (previous) { unindexTombstone(previous); v2.tombstones.delete(tomb.id); }
+    v2.tombstones.set(tomb.id, tomb); indexTombstone(tomb);
+    await trimTombstones();
+  }
 
   // ── legacy helper (same semantics as before) ──
   const legacyReady = async () => { if (legacyUnavailable || !legacyTable || stopped) throw new MemoryError('MEMORY_UNAVAILABLE'); };
@@ -56,6 +84,77 @@ export function mountMemory(ctx) {
     if (typeof sessionId !== 'string' || !sessionId) return null;
     for (const w of allowedWorkspaceList()) { try { if (w && Array.isArray(w.sessionIds) && w.sessionIds.includes(sessionId) && validWorkspaceId(w.id)) return w.id; } catch {} }
     return null;
+  }
+  async function knownSessionIdsForCursors() {
+    try {
+      if (typeof ctx.sessionQuery?.listSessions === 'function') {
+        const rows = await ctx.sessionQuery.listSessions();
+        if (!Array.isArray(rows)) return null;
+        const ids = new Set();
+        for (const row of rows) { const id = row?.header?.id ?? row?.id; if (typeof id === 'string' && id) ids.add(id); }
+        return ids;
+      }
+      if (typeof ctx.sessionController?.list === 'function') {
+        const listed = await ctx.sessionController.list({});
+        const items = Array.isArray(listed) ? listed : (Array.isArray(listed?.items) ? listed.items : null);
+        if (!items) return null;
+        const ids = new Set();
+        for (const item of items) if (typeof item?.sessionId === 'string' && item.sessionId) ids.add(item.sessionId);
+        return ids;
+      }
+    } catch { return null; }
+    return null;
+  }
+  async function trimCursorCount() {
+    if (v2.cursors.size <= MEMORY_RETENTION.maxCursors) return;
+    const ordered = [...v2.cursors.values()].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0) || String(a.sessionId).localeCompare(String(b.sessionId)));
+    let remaining = v2.cursors.size;
+    for (const cursor of ordered) {
+      if (remaining <= MEMORY_RETENTION.maxCursors) break;
+      try { await cursorTable.delete(cursor.sessionId); } catch (error) { warn('cursor-evict:' + codeOf(error, 'error')); }
+      v2.cursors.delete(cursor.sessionId); remaining--;
+    }
+  }
+  async function trimCursors() {
+    const known = await knownSessionIdsForCursors();
+    if (known) {
+      const now = Date.now();
+      for (const [id, cursor] of [...v2.cursors]) {
+        const absent = !known.has(id);
+        const stale = !isSafeInt(cursor.updatedAt) || now - cursor.updatedAt > MEMORY_RETENTION.cursorTtlMs;
+        if (!absent && !stale) continue;
+        try { await cursorTable.delete(id); } catch (error) { warn('cursor-orphan:' + codeOf(error, 'error')); }
+        v2.cursors.delete(id);
+      }
+    }
+    await trimCursorCount();
+  }
+  async function pruneRecordOverflow() {
+    const oldest = list => [...list].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0) || (a.createdAt || 0) - (b.createdAt || 0) || String(a.id).localeCompare(String(b.id)));
+    const evictSuperseded = async record => {
+      try {
+        const tomb = tombstoneOf(record, { now: Date.now(), reason: 'superseded', supersededBy: record.supersededBy });
+        await tombTable.put(tomb.id, tomb);
+        await rememberTombstone(tomb);
+      } catch (error) { warn('superseded-tombstone:' + codeOf(error, 'error')); }
+      try { await memTable.delete(record.id); } catch (error) { warn('superseded-evict:' + codeOf(error, 'error')); }
+      v2.records.delete(record.id);
+    };
+    const groups = new Map();
+    for (const record of v2.records.values()) {
+      const key = scopeKey(record.scope);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(record);
+    }
+    for (const list of groups.values()) {
+      if (list.length <= LIMITS.maxRecordsPerScope) continue;
+      let count = list.length;
+      for (const record of oldest(list.filter(r => r.state === 'superseded'))) { if (count <= LIMITS.maxRecordsPerScope) break; await evictSuperseded(record); count--; }
+    }
+    if (v2.records.size > LIMITS.maxTotalRecords) {
+      let count = v2.records.size;
+      for (const record of oldest([...v2.records.values()].filter(r => r.state === 'superseded'))) { if (count <= LIMITS.maxTotalRecords) break; await evictSuperseded(record); count--; }
+    }
   }
   const bodyOf = async request => { const type = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase(); if (type !== 'application/json') throw new MemoryV2Error('FORMAT'); const text = await request.text(); if (new TextEncoder().encode(text).length > MAX_BODY) throw new MemoryV2Error('BODY_TOO_LARGE'); let v; try { v = JSON.parse(text); } catch { throw new MemoryV2Error('INVALID_JSON'); } if (!isPlainObject(v)) throw new MemoryV2Error('INVALID_BODY'); return v; };
 
@@ -98,7 +197,7 @@ export function mountMemory(ctx) {
     // 1) tombstones first: they supersede any stale memory document.
     try {
       for (const [key, raw] of tombTable.entries()) {
-        try { const tomb = validateTombstone(raw); if (tomb.id !== key) throw new MemoryV2Error('CORRUPT_TOMBSTONE'); v2.tombstones.set(tomb.id, tomb); }
+          try { const tomb = validateTombstone(raw); if (tomb.id !== key) throw new MemoryV2Error('CORRUPT_TOMBSTONE'); const previous = v2.tombstones.get(tomb.id); if (previous) unindexTombstone(previous); v2.tombstones.set(tomb.id, tomb); indexTombstone(tomb); }
         catch (error) { v2.corruptCount++; v2.degraded = true; warn('tombstone-corrupt'); }
       }
     } catch (error) { v2.corruptCount++; v2.degraded = true; warn('tombstones-read:' + codeOf(error, 'error')); }
@@ -137,17 +236,24 @@ export function mountMemory(ctx) {
     }
     // 5) Import legacy manual v1 once; old domain is only read.
     await importLegacyOnce();
+    await pruneRecordOverflow();
+    await trimTombstones();
+    await trimCursors();
     rebuildActive();
     v2.ready = true;
   }
 
   // ── capture pipeline ────────────────────────────────────────────────────────────────
   function activeInScope(candidateScope, workspaceId) { return v2.active.filter(r => candidateScope.kind === 'global' ? r.scope.kind === 'global' : (r.scope.kind === 'workspace' && r.scope.workspaceId === workspaceId)); }
-  function tombstoneBlocksEvent(fingerprint) { for (const tomb of v2.tombstones.values()) if (Array.isArray(tomb.sourceFingerprints) && tomb.sourceFingerprints.includes(fingerprint)) return true; return false; }
+  function tombstoneBlocksEvent(fingerprint) { return tombstoneFingerprintCounts.has(fingerprint); }
   function scopeAtCapacity(scope, workspaceId) {
-    let inScope = 0, activeTotal = 0;
-    for (const r of v2.records.values()) { if (r.state !== 'active') continue; activeTotal++; if (scope.kind === 'global' ? r.scope.kind === 'global' : (r.scope.kind === 'workspace' && r.scope.workspaceId === workspaceId)) inScope++; }
-    return inScope >= LIMITS.maxRecordsPerScope || activeTotal >= LIMITS.maxTotalRecords;
+    let inScope = 0, total = 0;
+    for (const r of v2.records.values()) {
+      if (r.state === 'tombstoned') continue;
+      total++;
+      if (scope.kind === 'global' ? r.scope.kind === 'global' : (r.scope.kind === 'workspace' && r.scope.workspaceId === workspaceId)) inScope++;
+    }
+    return inScope >= LIMITS.maxRecordsPerScope || total >= LIMITS.maxTotalRecords;
   }
 
   async function processEventPayload({ sessionId, seq, time, data, workspaceId }) {
@@ -212,7 +318,7 @@ export function mountMemory(ctx) {
 
   async function saveCursor(sessionId, lastSeq, workspaceId) {
     const next = { recordVersion: RECORD_VERSION, sessionId, lastSeq, extractorVersion: EXTRACTOR_VERSION, workspaceId: workspaceId ?? null, updatedAt: Date.now() };
-    try { await cursorTable.put(sessionId, next); v2.cursors.set(sessionId, next); return true; }
+    try { await cursorTable.put(sessionId, next); v2.cursors.set(sessionId, next); await trimCursorCount(); return true; }
     catch (error) { stats.cursorErrors++; warn('cursor-write:' + codeOf(error, 'error')); return false; }
   }
 
@@ -427,7 +533,7 @@ export function mountMemory(ctx) {
             if (body.decision === 'delete') {
               const tomb = tombstoneOf(current, { now, reason: 'user-delete' });
               try { await tombTable.put(tomb.id, tomb); } catch (error) { warn('review-delete-tomb:' + codeOf(error, 'error')); return fail('STORAGE_WRITE', 503); }
-              v2.tombstones.set(tomb.id, tomb); let cleanupPending = false;
+              await rememberTombstone(tomb); let cleanupPending = false;
               try { await memTable.delete(tomb.id); } catch (error) { cleanupPending = true; warn('review-delete:' + codeOf(error, 'error')); }
               v2.records.delete(tomb.id); rebuildActive();
               return reply({ ok: true, version: 2, decision: 'delete', deleted: { id: tomb.id, state: 'tombstoned' }, cleanupPending, info: publicStatus() });
@@ -439,7 +545,7 @@ export function mountMemory(ctx) {
             if (current.revision !== body.expectedRevision) return fail('CONFLICT', 409);
             const tomb = tombstoneOf(current, { now, reason: 'user-delete' });
             try { await tombTable.put(tomb.id, tomb); } catch (error) { warn('tombstone-write:' + codeOf(error, 'error')); return fail('STORAGE_WRITE', 503); }
-            v2.tombstones.set(tomb.id, tomb);
+            await rememberTombstone(tomb);
             let cleanupPending = false;
             try { await memTable.delete(tomb.id); } catch (error) { cleanupPending = true; warn('tombstone-delete:' + codeOf(error, 'error')); }
             v2.records.delete(tomb.id); v2.suppressed.delete(tomb.id); rebuildActive();
@@ -452,7 +558,7 @@ export function mountMemory(ctx) {
             for (const record of targets) {
               const tomb = tombstoneOf(record, { now: Date.now(), reason: 'clear' });
               try { await tombTable.put(tomb.id, tomb); } catch (error) { warn('clear-tombstone:' + codeOf(error, 'error')); rebuildActive(); return fail('STORAGE_WRITE', 503); }
-              v2.tombstones.set(tomb.id, tomb);
+              await rememberTombstone(tomb);
               try { await memTable.delete(tomb.id); } catch (error) { warn('clear-delete:' + codeOf(error, 'error')); }
               v2.records.delete(tomb.id); v2.suppressed.delete(tomb.id); cleared++;
             }

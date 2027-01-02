@@ -2,7 +2,7 @@
 
 **A local-first companion and workbench plugin for [DeepSeek Harness](https://github.com/deepseek-ai).**
 
-Version 1.0.2 · DSH 0.4.0-rc.2 (tested) · MIT
+Version 1.1.3 · DSH 0.4.0-rc.2 (tested) · MIT
 
 [GitHub repository](https://github.com/lanverse-omni/lanverse-omni) · [Issues](https://github.com/lanverse-omni/lanverse-omni/issues) · [awesome-dsh-plugin listing](https://awesome-dsh-plugin.com/p/lanverse-omni/lanverse-omni/)
 
@@ -39,14 +39,14 @@ Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.2** (the version t
 - **DSH Discover (recommended):**
   1. In DeepSeek Harness, open **Plugins → Discover**. If the **Discover** tab is not visible, open **Plugins → Experimental** and enable **Custom plugin index** first.
   2. Click **Add index source** and paste `https://raw.githubusercontent.com/lanverse-omni/dsh-plugin-index/main/index.json`.
-  3. Search for **Lanverse Omni** and install **1.0.2**.
+  3. Search for **Lanverse Omni** and install **1.1.3**.
 
-  This index is maintained by the Lanverse Omni project in DSH's official index format. It is a third-party index source, not a DeepSeek built-in or official store; DSH validates the format but does not endorse the plugin. You only need to add the source once. The index installs the npm package `@lanverse/dsh-omni@1.0.2`.
-- **Direct package install:** in DeepSeek Harness's plugin manager / plugin market, choose install from package/registry and enter `@lanverse/dsh-omni@1.0.2`; enable/apply it, then refresh the page if needed.
+  This index is maintained by the Lanverse Omni project in DSH's official index format. It is a third-party index source, not a DeepSeek built-in or official store; DSH validates the format but does not endorse the plugin. You only need to add the source once. The index installs the npm package `@lanverse/dsh-omni@1.1.3`.
+- **Direct package install:** in DeepSeek Harness's plugin manager / plugin market, choose install from package/registry and enter `@lanverse/dsh-omni@1.1.3`; enable/apply it, then refresh the page if needed.
 - **DSH CLI:** install into the profile you use. Replace `web` with `desktop` or your profile name as appropriate:
 
   ```sh
-  dsh plugin --profile web add @lanverse/dsh-omni@1.0.2
+  dsh plugin --profile web add @lanverse/dsh-omni@1.1.3
   ```
 
   To install a downloaded prebuilt tarball instead, pass its local path:
@@ -59,9 +59,17 @@ Requirements: a DeepSeek Harness profile using **DSH 0.4.0-rc.2** (the version t
 
 The plugin is enabled as part of the profile bundle listed in your DSH profile. After installing, open **Lanverse Omni** from the sidebar. No account, API key, or external service is required for the local features.
 
-## What is included in 1.0.2
+## What is included in 1.1.3
 
-1.0.2 is a maintenance, reliability and security release; the capability set is unchanged from 1.0.1 (the first public stable release was 1.0.0). Fixes include:
+1.1.3 is a maintenance and quality release that publishes the read-only update badge first introduced in the 1.1.2 candidate together with fixes for existing capabilities (no new features).
+
+- **1.1.3 quality, security and performance fixes:** removed the unused messages HTTP read route and added bounded retention/recovery for messages and collaboration; bounded memory tombstones/inactive records/cursors and made tombstone matching indexed; scoped event rules to the caller workspace and reported truncated watchers; made continuity writes roll back on failure, bounded its storage and added lifecycle cleanup; made checkpoint GC fail-safe, cleaned previews, optimized quota scans, fixed lock ownership and redacted status; added pre-restore preference backup and corrupt-backup recovery; fixed delivery-check gap handling; reduced UI polling/DOM work and added WebGL texture/context-loss handling; removed nested forms, added modal inert and keyboard/focus improvements; improved update badge contrast, bounded retries, build-metadata SemVer and narrow-screen wrapping; fixed update-check monotonic caching, concurrent cache preference and response-body cleanup.
+
+The read-only update badge introduced in 1.1.2 remains:
+
+- **Read-only update badge:** when the embedded homepage opens, the Host performs at most one GET to the fixed public npm manifest `https://registry.npmjs.org/@lanverse/dsh-omni/latest` and compares its valid SemVer version with the installed package version. If a newer version exists, a small **Update available vX.Y.Z** badge appears beside the hero chips; clicking it opens the GitHub Releases page in a new tab. The check sends no local data, credentials, query parameters or cookies, calls no model, writes nothing to disk, caches only in memory (6 h TTL, 5 min failure backoff), is GET-only, and never auto-installs or restarts. Timeouts, network errors and malformed responses silently hide the badge.
+
+The 1.0.2 reliability and security fixes remain:
 
 - **Memory:** retiring a `needs-review` record with **keep** no longer leaves `reviewCandidateIds` on the superseded record, so it validates and survives restart.
 - **Event rules:** watchers, timers and listeners are disposed on plugin disable/reload; truncated snapshots no longer produce false create/delete events; failed watcher placeholders retry; `enabled` must be a real boolean.
@@ -87,8 +95,8 @@ The capability line from 1.0.1 remains:
 
 Lanverse Omni is local-first. It has no telemetry, analytics, advertising, or plugin-operated servers.
 
-- **Local data:** settings and plugin state live in your DeepSeek Harness profile and under `DSH_HOME` (normally `~/.dsh`, or the directory set by `DSH_HOME`). Omni-owned data includes its preference/backup state, local memory ledger, project continuity records, restore-point repository, event rules/inbox/audit, and a pricing cache. These stay on your machine.
-- **Network access:** the plugin itself makes one external request: it fetches DeepSeek’s public pricing documentation page (`https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md`) to estimate CNY costs, and caches the parsed result locally. Account balance is read-only through the official DeepSeek Harness account API provided by the host. The local OCR path uses Apple Vision and performs no network call. All other UI/API traffic is same-origin communication with the local DeepSeek Harness process.
+- **Local data:** settings and plugin state live in your DeepSeek Harness profile and under `DSH_HOME` (normally `~/.dsh`, or the directory set by `DSH_HOME`). Omni-owned data includes its preference/backup state, local memory ledger, project continuity records, restore-point repository, event rules/inbox/audit, and a pricing cache. These stay on your machine. The update-check result is kept in memory only and is never written to disk.
+- **Network access:** the plugin itself makes two fixed external requests: (1) DeepSeek’s public pricing documentation page (`https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md`) to estimate CNY costs, cached locally; and (2) the public npm manifest for this package (`https://registry.npmjs.org/@lanverse/dsh-omni/latest`) for the read-only update badge when the embedded homepage is opened (in-memory only, 6 h TTL, 5 min failure backoff; no local data, credentials, query parameters or cookies; failures silently hide the badge). Account balance is read-only through the official DeepSeek Harness account API provided by the host. The local OCR path uses Apple Vision and performs no network call. All other UI/API traffic is same-origin communication with the local DeepSeek Harness process.
 - **No upload of conversations or project files:** continuity, memory, restore points, event rules, delivery checks, workshop drafts, and worklogs are computed locally. They do not send your files, messages, or tool output to Lanverse or any third party.
 - **No model calls added:** Omni does not call a model for memory extraction, continuity, event rules, restore points, or drafts. Normal conversations still use whatever model/provider you configured in DeepSeek Harness.
 
@@ -113,7 +121,7 @@ Version numbers use `x.y.z` with **no automatic reset of lower digits**:
 - **Major capability update (`x+1`, keeping `y.z` unchanged):** only a major update increments the first digit; the other two stay as they are. Example: `1.2.3 → 2.2.3`.
 - **The third digit is never reset to zero.** The update class (maintenance / capability / major) is assigned at planning and acceptance.
 
-Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. The current release is `1.0.2` — the quality, reliability and security maintenance iteration after the 1.0.1 compatibility release (the first public release was `1.0.0`).
+Lanverse Omni uses **one continuous version line**: internal dev, candidate tarballs, page/self-check values, `package.json`/`package-lock.json`, and public releases all share the same `x.y.z`. There is no separate `0.x` internal line. Internal test iterations advance `z` even before the next public release (for example, after `1.0.40`, dev continues `1.0.41 … 1.0.904`). At release time, the next increment closes the line: dev `1.0.904` becomes `1.0.905` everywhere — dev workspace, candidate, public package, page version, and report. After release, the next dev iteration starts at `1.0.906`. The current release is `1.1.3` — a maintenance/quality iteration over the 1.1.2 read-only update-check release, adding existing-capability fixes only (no new features).
 
 See [VERSIONING.md](VERSIONING.md) for the full rule. Please open an issue or pull request via [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) before contributing; changes should keep the rule above and include tests. Contributions that add a capability advance `y` while keeping `z` (for example `1.0.2 → 1.1.2`), fixes advance only `z`, and only a major capability update advances `x` while keeping `y.z` (for example `1.2.3 → 2.2.3`). The third digit is never reset to zero; update classes are assigned during planning and acceptance.
 
@@ -127,7 +135,7 @@ Lanverse Omni is released under the **MIT License**; see [LICENSE](LICENSE). Bun
 
 **面向 [DeepSeek Harness](https://github.com/deepseek-ai) 的本地优先陪伴与工作台插件。**
 
-版本 1.0.2 · 已实测 DSH 0.4.0-rc.2 · MIT
+版本 1.1.3 · 已实测 DSH 0.4.0-rc.2 · MIT
 
 [GitHub 仓库](https://github.com/lanverse-omni/lanverse-omni) · [问题反馈](https://github.com/lanverse-omni/lanverse-omni/issues) · [awesome-dsh-plugin 收录页](https://awesome-dsh-plugin.com/p/lanverse-omni/lanverse-omni/)
 
@@ -153,14 +161,14 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 - **DSH「发现」页（推荐）：**
   1. 在 DeepSeek Harness 中打开 **插件 → 发现**；如果没有「发现」标签，先在 **插件 → 实验性** 中打开「自定义插件索引」。
   2. 点「添加索引源」，粘贴 `https://raw.githubusercontent.com/lanverse-omni/dsh-plugin-index/main/index.json`。
-  3. 搜索 **Lanverse Omni**，安装 **1.0.2**。
+  3. 搜索 **Lanverse Omni**，安装 **1.1.3**。
 
-  该索引由 Lanverse Omni 项目按 DSH 官方索引格式自行维护，是第三方索引源，不是 DeepSeek 官方内置商店；DSH 只校验格式，不代表官方背书。索引源只需添加一次，安装的仍是 npm 包 `@lanverse/dsh-omni@1.0.2`。
-- **直接按包名安装：** 在 DeepSeek Harness 的插件管理器 / 插件市场中按包名/注册表安装 `@lanverse/dsh-omni@1.0.2`；启用并应用插件，必要时刷新页面。
+  该索引由 Lanverse Omni 项目按 DSH 官方索引格式自行维护，是第三方索引源，不是 DeepSeek 官方内置商店；DSH 只校验格式，不代表官方背书。索引源只需添加一次，安装的仍是 npm 包 `@lanverse/dsh-omni@1.1.3`。
+- **直接按包名安装：** 在 DeepSeek Harness 的插件管理器 / 插件市场中按包名/注册表安装 `@lanverse/dsh-omni@1.1.3`；启用并应用插件，必要时刷新页面。
 - **DSH 命令行：** 安装到实际使用的 profile（把 `web` 换成 `desktop` 或你的 profile 名称）：
 
   ```sh
-  dsh plugin --profile web add @lanverse/dsh-omni@1.0.2
+  dsh plugin --profile web add @lanverse/dsh-omni@1.1.3
   ```
 
   安装已下载的预构建 tarball 时，传入本地路径：
@@ -173,9 +181,17 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 
 安装后从侧栏打开 **Lanverse Omni**。本地功能不需要账号、API Key 或外部服务。
 
-## 1.0.2 包含的能力与修复
+## 1.1.3 包含的能力与质量修复
 
-1.0.2 是小修、稳定性与安全加固版，能力集与 1.0.1 相同（首个公开稳定版为 1.0.0），修复了复核发现的问题：
+1.1.3 是小修与质量维护版，正式发布 1.1.2 候选引入的只读更新徽标，并修复既有能力（不新增能力）。
+
+- **1.1.3 质量、安全与性能修复：** 移除未使用的 messages HTTP 读取路由，为消息/协作加入有界保留与恢复修正；限制 memory tombstone/非 active/游标并改为索引化判断；事件规则按调用会话工作区隔离并报告截断降级；continuity 写盘失败回滚、有界存储与生命周期清理；检查点 GC 损坏 manifest fail-safe、清理 preview、配额单次统计、锁归属修正与 status 脱敏；偏好恢复前备份与损坏 latest 重建；修复 delivery-check gap；降低 UI 轮询/DOM 扫描并加入 WebGL 纹理按需上传与上下文丢失恢复；移除嵌套表单、模态 inert 与键盘/焦点改进；提升更新徽标对比度、增加有界重试、SemVer build metadata 与窄屏换行；修复更新检查单调时钟缓存、并发缓存优先与响应体释放。
+
+1.1.2 引入的只读更新徽标继续保留：
+
+- **只读更新徽标：** 打开外嵌首页时，Host 最多向固定公开 npm 清单 `https://registry.npmjs.org/@lanverse/dsh-omni/latest` 发起一次 GET，将合法 SemVer 版本与安装包版本比较；有新版本时在 hero 标签行显示 **发现新版本 vX.Y.Z** 小徽标，点击在新标签页打开 GitHub Releases。检查不发送任何本地数据、凭据、查询参数或 Cookie，不调用模型，不写磁盘，仅在内存缓存（6 小时 TTL、失败 5 分钟退避），只允许 GET，绝不自动安装或重启；超时、网络错误或异常响应会静默隐藏徽标。
+
+1.0.2 的可靠性与安全修复继续保留：
 
 - **长期记忆：** 审阅“保留旧记录”时退役记录不再残留 `reviewCandidateIds`，落盘后重启校验通过，不会误判损坏。
 - **事件规则：** 禁用/重载时通过生命周期清理 watcher、定时器与监听；截断快照不再产生虚假增删通知；启动失败的 watcher 可重试；`enabled` 必须是布尔值。
@@ -201,8 +217,8 @@ Lanverse Omni 是独立社区插件，不是 DeepSeek 官方产品。它在 Deep
 
 Lanverse Omni 本地优先，无遥测、无统计、无广告，也没有插件自建服务器。
 
-- **本地数据：** 设置与插件状态保存在你的 DeepSeek Harness profile 以及 `DSH_HOME`（通常为 `~/.dsh`，或环境变量指定的目录）下。Omni 自有数据包括偏好/备份状态、本地记忆账本、项目连续性记录、恢复点仓库、事件规则/收件箱/审计与价目缓存，全部留在本机。
-- **网络访问：** 插件自身只发起一项外部请求：读取 DeepSeek 公开价目文档 `https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md` 并将解析结果缓存在本地，用于人民币估算。账户余额通过 DeepSeek Harness 宿主提供的官方账户接口只读获取。本地 OCR 使用 Apple Vision，不联网。其余界面/API 流量均为与本机 DeepSeek Harness 进程的同源通信。
+- **本地数据：** 设置与插件状态保存在你的 DeepSeek Harness profile 以及 `DSH_HOME`（通常为 `~/.dsh`，或环境变量指定的目录）下。Omni 自有数据包括偏好/备份状态、本地记忆账本、项目连续性记录、恢复点仓库、事件规则/收件箱/审计与价目缓存，全部留在本机。 更新检查结果仅保存在进程内存，不写入磁盘。
+- **网络访问：** 插件自身会发起两项固定外部请求：①读取 DeepSeek 公开价目文档 `https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md` 并将解析结果缓存在本地，用于人民币估算；②打开外嵌首页时为只读更新徽标读取公开 npm 清单 `https://registry.npmjs.org/@lanverse/dsh-omni/latest`（仅内存缓存、6 小时 TTL、失败 5 分钟退避；不发送本地数据、凭据、查询参数或 Cookie；失败时静默隐藏徽标）。账户余额通过 DeepSeek Harness 宿主提供的官方账户接口只读获取。本地 OCR 使用 Apple Vision，不联网。其余界面/API 流量均为与本机 DeepSeek Harness 进程的同源通信。
 - **不上传对话或项目文件：** 连续性、记忆、恢复点、事件规则、交付核对、工坊草稿、工作日志均在本地计算，不会把你的文件、消息或工具输出发送给 Lanverse 或第三方。
 - **不新增模型调用：** 记忆提炼、连续性、事件规则、恢复点与草稿均不调用模型；正常对话仍使用你在 DeepSeek Harness 中配置的模型/服务商。
 
@@ -227,7 +243,7 @@ Lanverse Omni 本地优先，无遥测、无统计、无广告，也没有插件
 - **特大能力更新（`x+1` 且保留 `y.z`）：** 只有重大更新才递增第一位，其余两位保留。例如 `1.2.3 → 2.2.3`。
 - **第三位永不归零。** 小修/能力/重大由规划验收时标注。
 
-Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。当前版本为 `1.0.2`（首个公开发布为 `1.0.0`，其后维护迭代为 `1.0.1`，本轮为质量修复迭代 `1.0.2`）。
+Lanverse Omni 只有**一条连续的版本线**：内部 dev、候选 tgz、页面/自检版本、`package.json`/`package-lock.json` 与公开正式版共用同一个 `x.y.z`，不再使用 `0.x` 内部开发版号，也不会出现 dev 与公开版命名分叉。尚未再次公开时，内部测试迭代也持续让第三位加 1（例如已发布 `1.0.40` 后，dev 继续 `1.0.41 … 1.0.904`）。再次发布时从最新 dev 再进一号收口：`1.0.904 → 1.0.905`，公开正式版、dev 工作区、交付版本、candidate、report 必须全部为 `1.0.905`；发布后下一轮 dev 从 `1.0.906` 继续。当前版本为 `1.1.3`（在 1.1.2 只读更新检查能力基础上的小修/质量维护版，不新增能力）。
 
 详见 [VERSIONING.md](VERSIONING.md)。贡献前请先通过 [GitHub Issues](https://github.com/lanverse-omni/lanverse-omni/issues) 讨论；改动应遵守上述规则并附带测试。新增能力只让第二位加 1 且第三位保持不归零（如 `1.0.2 → 1.1.2`，后续修复 `1.1.2 → 1.1.3`，再加能力 `1.1.3 → 1.2.3`）；只有特大能力更新才第一位加 1、其余两位保留（如 `1.2.3 → 2.2.3`）；第三位永不归零。更新类别由规划验收时标注。
 

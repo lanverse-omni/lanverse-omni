@@ -15,6 +15,7 @@ import { attachGlobalProgressRule } from './runtime/progress-rule/index.js';
 import { mountProjectContinuity } from './runtime/continuity/index.js';
 import { mountFileCheckpoints } from './runtime/checkpoints/index.js';
 import { mountEventRules } from './runtime/event-rules/index.js';
+import { mountUpdateCheck } from './runtime/update-check/index.js';
 
 export const name = '@lanverse/dsh-omni';
 // Memory routing authorizes against the official workspace registry. Declare it on this same Cordis fiber so the real Proxy permits access and waits for the stable service before activation.
@@ -33,6 +34,8 @@ export function apply(ctx, config) {
   attachGlobalProgressRule(ctx);
   // DEV-093: read-only Host broadcaster of official DeepSeek public list pricing (fixed official GET, traceable cache, no account/model calls).
   attachDeepSeekPricingHost(ctx);
+  // DEV-112: read-only update check (fixed npm registry GET, in-memory cache/backoff, no install/restart; route is GET-only and owner-gated by the host).
+  mountUpdateCheck(ctx);
   // DEV-114: deterministic same-workspace project work continuity; no extra model/network calls.
   mountProjectContinuity(ctx);
   // DEV-115: explicit user-invoked local file restore points; own private content-addressed repo, never automatic snapshots.

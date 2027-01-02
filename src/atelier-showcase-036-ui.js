@@ -7,16 +7,92 @@ function createGlassAtelier036(React, ReactDOM) {
   const matching = (a, b) => KEYS.every(key => same(key, a?.[key], b?.[key]));
   const valid = d => d?.version === 4 && typeof d.writable === 'boolean' && typeof d.baseline === 'string' && d.preferences && KEYS.every(k => Object.hasOwn(d.preferences, k)) && Object.keys(d.preferences).length === KEYS.length && typeof d.preferences.showTitles === 'boolean' && [2,5,10].includes(d.preferences.refreshSeconds);
   const payload = value => Object.fromEntries(KEYS.map(k => [k, value[k]]));
+  /* DEV-124 / 1.1.2 · read-only update badge. One same-origin GET on mount, with bounded silent retries after a failed check; any doubt keeps it hidden. */
+  const UPDATE_CHECK_PATH = 'api/dsh-omni/update-check';
+  const UPDATE_CHECK_SCHEMA = 'lanverse-omni.update-check.v1';
+  const UPDATE_RELEASE_PREFIX = 'https://github.com/lanverse-omni/lanverse-omni/releases/';
+  const UPDATE_RELEASE_FALLBACK = 'https://github.com/lanverse-omni/lanverse-omni/releases';
+  /* SemVer 2.0.0 grammar shared with the Host update-check route: optional prerelease and +build metadata; build metadata is ignored for precedence. */
+  const UPDATE_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+  const UPDATE_VERSION_MAX_LENGTH = 128;
+  const UPDATE_RETRY_DELAY_MS = 2500;
+  const UPDATE_MAX_ATTEMPTS = 4;
+  const parseUpdateVersion = value => {
+    if (typeof value !== 'string' || value.length === 0 || value.length > UPDATE_VERSION_MAX_LENGTH) return null;
+    const match = UPDATE_VERSION_RE.exec(value);
+    if (!match) return null;
+    const core = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const pre = match[4] ? match[4].split('.') : [];
+    return { core, pre };
+  };
+  const compareUpdateVersions = (a, b) => {
+    for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
+    if (!a.pre.length && !b.pre.length) return 0;
+    if (!a.pre.length) return 1;
+    if (!b.pre.length) return -1;
+    const len = Math.max(a.pre.length, b.pre.length);
+    for (let i = 0; i < len; i += 1) {
+      const x = a.pre[i], y = b.pre[i];
+      if (x === undefined) return -1;
+      if (y === undefined) return 1;
+      const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+      if (xn && yn) { const d = Number(x) - Number(y); if (d !== 0) return d > 0 ? 1 : -1; }
+      else if (xn !== yn) return xn ? -1 : 1;
+      else if (x !== y) return x > y ? 1 : -1;
+    }
+    return 0;
+  };
+  const safeUpdateReleaseUrl = value => (typeof value === 'string' && value.startsWith(UPDATE_RELEASE_PREFIX) && !/[\s"'<>\\]/.test(value) ? value : UPDATE_RELEASE_FALLBACK);
+  const fillUpdateCopy = (template, version) => String(template).replace('{v}', version);
+  const readUpdateBadge = (response, fallbackInstalled) => {
+    if (!response || response.kind !== 'connected') return null;
+    const data = response.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    if (data.schema !== UPDATE_CHECK_SCHEMA || data.updateAvailable !== true || data.unavailable === true) return null;
+    const latest = parseUpdateVersion(data.latest) ? data.latest : null;
+    if (!latest) return null;
+    const installed = parseUpdateVersion(data.installed) ? data.installed : (parseUpdateVersion(fallbackInstalled) ? fallbackInstalled : null);
+    if (!installed) return null;
+    if (compareUpdateVersions(parseUpdateVersion(latest), parseUpdateVersion(installed)) <= 0) return null;
+    return { latest, installed, href: safeUpdateReleaseUrl(data.releaseUrl) };
+  };
+  const makeAbortController = () => { try { return typeof AbortController === 'function' ? new AbortController() : null; } catch (_) { return null; } };
+  const makeTimeoutSignal = ms => {
+    try { if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return { signal: AbortSignal.timeout(ms), cleanup: () => {} }; } catch (_) {}
+    const controller = makeAbortController();
+    if (!controller) return null;
+    let timer = null;
+    try { timer = setTimeout(() => { try { controller.abort(); } catch (_) {} }, ms); } catch (_) {}
+    return { signal: controller.signal, cleanup: () => { try { if (timer) clearTimeout(timer); } catch (_) {} } };
+  };
   async function request(path, signal, options = {}) {
-    const timeout = AbortSignal.timeout(options.method ? 8000 : 5000);
+    const timeout = makeTimeoutSignal(options.method ? 8000 : 5000);
+    let combined = signal || null;
+    let unlink = () => {};
     try {
+      if (signal && timeout && timeout.signal) {
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') combined = AbortSignal.any([signal, timeout.signal]);
+        else if (typeof AbortController === 'function') {
+          const both = new AbortController();
+          const onAbort = () => { try { both.abort(); } catch (_) {} };
+          if (signal.aborted || timeout.signal.aborted) onAbort();
+          else {
+            try { signal.addEventListener('abort', onAbort, { once: true }); timeout.signal.addEventListener('abort', onAbort, { once: true }); } catch (_) {}
+            unlink = () => { try { signal.removeEventListener('abort', onAbort); } catch (_) {} try { timeout.signal.removeEventListener('abort', onAbort); } catch (_) {} };
+          }
+          combined = both.signal;
+        } else combined = signal;
+      } else if (timeout && timeout.signal) combined = timeout.signal;
       const url = new URL(path, document.baseURI);
       if (url.origin !== location.origin) return { kind: 'offline' };
-      const response = await fetch(url, { credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', ...options, signal: AbortSignal.any([signal, timeout]) });
+      const init = { credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', ...options };
+      if (combined) init.signal = combined;
+      const response = await fetch(url, init);
       if (!response.ok) return { kind: response.status === 401 || response.status === 403 ? 'denied' : response.status === 404 ? 'missing' : 'http', status: response.status };
       if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) return { kind: 'invalid' };
       return { kind: 'connected', data: await response.json() };
-    } catch (error) { return { kind: timeout.aborted ? 'timeout' : error instanceof SyntaxError ? 'invalid' : 'offline' }; }
+    } catch (error) { return { kind: timeout && timeout.signal && timeout.signal.aborted ? 'timeout' : error instanceof SyntaxError ? 'invalid' : 'offline' }; }
+    finally { try { unlink(); } catch (_) {} try { if (timeout && timeout.cleanup) timeout.cleanup(); } catch (_) {} }
   }
   function reconcile(data, candidate) {
     const matches = !candidate || matching(data.preferences, candidate);
@@ -54,7 +130,7 @@ function createGlassAtelier036(React, ReactDOM) {
     const en = Boolean(lang) && String(lang).toLowerCase().startsWith('en');
     const C = OMNI036_CONTENT[en ? 'en' : 'zh'];
     const NAV = [C.nav[0], C.nav[1], ['om36-workbench', en ? 'Workbench' : '工作台'], C.nav[2], C.nav[3]];
-    const VER = typeof OMNI_UI_VERSION !== 'undefined' ? OMNI_UI_VERSION : '1.0.2';
+    const VER = typeof OMNI_UI_VERSION !== 'undefined' ? OMNI_UI_VERSION : '1.1.3';
     const [settings, setSettings] = useState({ kind: 'loading' });
     const [draft, setDraft] = useState(null);
     const [feedback, setFeedback] = useState('');
@@ -66,6 +142,7 @@ function createGlassAtelier036(React, ReactDOM) {
     const [dark, setDark] = useState(false);
     const [activeNav, setActiveNav] = useState('om36-overview');
     const [check, setCheck] = useState({ state: 'idle', results: [], at: null });
+    const [updateBadge, setUpdateBadge] = useState(null);
     const [copy, setCopy] = useState({ key: '', state: 'idle' });
     const edits = useRef(null), requests = useRef(null), triggerRef = useRef(null), lastTrigger = useRef(null), dialogRef = useRef(null), uid = useId();
     const rootRef = useRef(null), checkRef = useRef(null), checkSeq = useRef(0), checkAbort = useRef(null), copyTimer = useRef(null);
@@ -78,43 +155,112 @@ function createGlassAtelier036(React, ReactDOM) {
     useEffect(() => { try { setBalanceReport(balanceStore?.getSnapshot?.() ?? { enabled: false, temporary: false }); } catch (_) {} let off; try { off = balanceStore?.subscribe?.(() => { try { setBalanceReport(balanceStore.getSnapshot()); } catch (_) {} }); } catch (_) {} return () => { try { off?.(); } catch (_) {} }; }, [balanceStore]);
     useEffect(() => { try { setNextAction(nextActionStore?.getSnapshot?.() ?? { enabled: false, temporary: false }); } catch (_) {} let off; try { off = nextActionStore?.subscribe?.(() => { try { setNextAction(nextActionStore.getSnapshot()); } catch (_) {} }); } catch (_) {} return () => { try { off?.(); } catch (_) {} }; }, [nextActionStore]);
     useEffect(() => () => { checkSeq.current += 1; try { checkAbort.current?.abort(); } catch (_) {} if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+    useEffect(() => {
+      let alive = true, settled = false, inFlight = false, attempts = 0, delayed = false, retryTimer = null, controller = null;
+      const removeListeners = () => {
+        try { window.removeEventListener?.('online', onOnline); } catch (_) {}
+        try { document.removeEventListener?.('visibilitychange', onVisibility); } catch (_) {}
+      };
+      const stopRetrying = () => {
+        settled = true;
+        if (retryTimer) { try { clearTimeout(retryTimer); } catch (_) {} retryTimer = null; }
+        removeListeners();
+      };
+      const scheduleRetry = () => {
+        if (settled || !alive || attempts >= UPDATE_MAX_ATTEMPTS) { removeListeners(); return; }
+        if (delayed) return;
+        delayed = true;
+        retryTimer = setTimeout(() => { retryTimer = null; if (alive && !settled) void loadUpdate(); }, UPDATE_RETRY_DELAY_MS);
+      };
+      const loadUpdate = async () => {
+        if (!alive || settled || inFlight || attempts >= UPDATE_MAX_ATTEMPTS) return;
+        attempts += 1; inFlight = true;
+        const current = makeAbortController(); controller = current;
+        try {
+          const response = await request(UPDATE_CHECK_PATH, current ? current.signal : undefined);
+          if (!alive || (current && current.signal && current.signal.aborted)) return;
+          const data = response && response.data;
+          if (response && response.kind === 'connected' && data && typeof data === 'object' && !Array.isArray(data) && data.schema === UPDATE_CHECK_SCHEMA) {
+            stopRetrying();
+            const badge = readUpdateBadge(response, VER);
+            if (badge) setUpdateBadge(badge);
+          } else scheduleRetry();
+        } catch (_) { /* read-only check is best-effort and always silent */
+          if (alive) scheduleRetry();
+        } finally { if (controller === current) { controller = null; inFlight = false; } }
+      };
+      const onOnline = () => { if (alive && !settled) void loadUpdate(); };
+      const onVisibility = () => { try { if (document.visibilityState === 'visible') void loadUpdate(); } catch (_) {} };
+      try { window.addEventListener?.('online', onOnline); } catch (_) {}
+      try { document.addEventListener?.('visibilitychange', onVisibility); } catch (_) {}
+      void loadUpdate();
+      return () => {
+        alive = false; settled = true;
+        if (retryTimer) { try { clearTimeout(retryTimer); } catch (_) {} retryTimer = null; }
+        removeListeners();
+        try { controller?.abort?.(); } catch (_) {}
+      };
+    }, []);
     useEffect(() => { const root = rootRef.current; if (!root) return undefined; let raf = 0; const calc = () => { raf = 0; let cur = NAV[0][0]; const y = root.scrollTop + 155; for (const [id] of NAV) { const el = document.getElementById(id); if (!el) continue; const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop; if (top <= y) cur = id; } setActiveNav(prev => prev === cur ? prev : cur); }; const onScroll = () => { if (!raf) raf = requestAnimationFrame(calc); }; root.addEventListener('scroll', onScroll, { passive: true }); calc(); return () => { root.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); }; }, [en]);
-    if (!requests.current) requests.current = { settings: { controller: null, start() { this.controller?.abort(); this.controller = new AbortController(); return this.controller.signal; }, stop() { this.controller?.abort(); } } };
+    if (!requests.current) requests.current = { settings: { controller: null, start() { try { this.controller?.abort(); } catch (_) {} this.controller = makeAbortController(); return this.controller ? this.controller.signal : undefined; }, stop() { try { this.controller?.abort(); } catch (_) {} } } };
     const preferencesPath = 'api/dsh-omni/preferences';
     const refreshSettings = async (candidate = null) => {
       const owner = typeof generation?.getSnapshot === 'function' ? generation.getSnapshot() : undefined;
       const signal = requests.current.settings.start();
       if (candidate) { setBusy(true); setFeedback('verifying'); } else { setBusy(false); setSettings({ kind: 'loading' }); setDraft(null); setFeedback(''); setConfirmRestore(false); }
       if (!owner) { setBusy(false); setSettings({ kind: 'loadFail' }); return; }
-      const response = await request(preferencesPath, signal);
-      if (signal.aborted || owner !== generation.getSnapshot()) return;
-      setBusy(false); const data = response.data;
-      if (response.kind === 'denied') { edits.current = null; setDraft(null); setSettings({ kind: 'loadFail' }); setFeedback('denied'); return; }
-      if (!valid(data)) { if (candidate) setFeedback('verifyFailed'); else setSettings({ kind: 'loadFail' }); return; }
-      const pending = edits.current ? { ...data.preferences, ...edits.current } : null;
-      const next = reconcile(data, pending ?? candidate);
-      if (!candidate && next.feedback === 'saved') next.feedback = '';
-      setSettings(next.settings); setDraft(next.draft); setFeedback(next.feedback);
+      try {
+        const response = await request(preferencesPath, signal);
+        if (signal?.aborted || owner !== generation.getSnapshot()) return;
+        setBusy(false); const data = response.data;
+        if (response.kind === 'denied') { edits.current = null; setDraft(null); setSettings({ kind: 'loadFail' }); setFeedback('denied'); return; }
+        if (!valid(data)) { if (candidate) setFeedback('verifyFailed'); else setSettings({ kind: 'loadFail' }); return; }
+        const pending = edits.current ? { ...data.preferences, ...edits.current } : null;
+        const next = reconcile(data, pending ?? candidate);
+        if (!candidate && next.feedback === 'saved') next.feedback = '';
+        setSettings(next.settings); setDraft(next.draft); setFeedback(next.feedback);
+      } catch (_) {
+        if (signal?.aborted) return;
+        if (candidate) setFeedback('verifyFailed'); else setSettings({ kind: 'loadFail' });
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
     };
     useEffect(() => { const current = requests.current; let alive = true; const load = () => { if (alive) void refreshSettings().catch(() => { if (alive) { setBusy(false); setSettings({ kind: 'loadFail' }); } }); }; load(); let unsubscribe = () => {}; try { if (generation && typeof generation.subscribe === 'function') unsubscribe = generation.subscribe(() => { if (alive) load(); }); } catch (_) {} return () => { alive = false; try { current.settings.stop(); unsubscribe?.(); } catch (_) {} }; }, [generation]);
     useEffect(() => { if (settings.kind !== 'ready') return; const current = { ...settings.preferences, ...(draft || {}) }; const out = {}; for (const k of KEYS) if (!same(k, current[k], settings.preferences[k])) out[k] = current[k]; edits.current = Object.keys(out).length ? out : null; }, [settings, draft]);
     const dirty = Boolean(draft && !matching(draft, settings.preferences));
     const disabled = busy || settings.kind !== 'ready' || !settings.writable;
     const save = async event => {
-      event.preventDefault(); const owner = generation.getSnapshot(); if (!owner || disabled || !dirty) return;
+      event.preventDefault();
+      let owner; try { owner = generation.getSnapshot(); } catch (_) { setFeedback('writeFailed'); return; }
+      if (!owner || disabled || !dirty) return;
       const signal = requests.current.settings.start(); setBusy(true); setFeedback('');
-      const { data } = await request(preferencesPath, signal, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omni-Base': settings.baseline }, body: JSON.stringify(payload(draft)) });
-      if (signal.aborted || owner !== generation.getSnapshot()) return; setBusy(false);
-      if (!valid(data) || !matching(data.preferences, draft)) { setFeedback('writeFailed'); return; }
-      const next = reconcile(data, draft); edits.current = null; setSettings(next.settings); setDraft(next.draft); setFeedback(next.feedback);
+      try {
+        const { data } = await request(preferencesPath, signal, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omni-Base': settings.baseline }, body: JSON.stringify(payload(draft)) });
+        if (signal?.aborted || owner !== generation.getSnapshot()) return;
+        if (!valid(data) || !matching(data.preferences, draft)) { setFeedback('writeFailed'); return; }
+        const next = reconcile(data, draft); edits.current = null; setSettings(next.settings); setDraft(next.draft); setFeedback(next.feedback);
+      } catch (_) {
+        if (!signal?.aborted) setFeedback('writeFailed');
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
     };
     const restoreBackup = async () => {
-      const owner = generation.getSnapshot(); if (!owner || disabled || !settings.backup?.available || !confirmRestore) return;
+      let owner; try { owner = generation.getSnapshot(); } catch (_) { setFeedback('restoreFailed'); return; }
+      if (!owner || disabled || !settings.backup?.available || !confirmRestore) return;
       const signal = requests.current.settings.start(); setBusy(true); setFeedback('restoring');
-      const { data } = await request('api/dsh-omni/preferences/restore', signal, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, backup_saved_at: settings.backup.savedAt, expected_baseline: settings.baseline }) });
-      if (signal.aborted || owner !== generation.getSnapshot()) return; setBusy(false); setConfirmRestore(false);
-      if (!valid(data)) { setFeedback('restoreFailed'); return; }
-      edits.current = null; setBackupOpen(false); const next = reconcile(data, null); setSettings(next.settings); setDraft(next.draft); setFeedback(next.feedback);
+      try {
+        const { data } = await request('api/dsh-omni/preferences/restore', signal, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, backup_saved_at: settings.backup.savedAt, expected_baseline: settings.baseline }) });
+        if (signal?.aborted || owner !== generation.getSnapshot()) return;
+        setConfirmRestore(false);
+        if (!valid(data)) { setFeedback('restoreFailed'); return; }
+        edits.current = null; setBackupOpen(false); const next = reconcile(data, null); setSettings(next.settings); setDraft(next.draft); setFeedback(next.feedback);
+      } catch (_) {
+        if (!signal?.aborted) { setConfirmRestore(false); setFeedback('restoreFailed'); }
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
     };
     const readTime = at => new Date(at).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
     const dateTime = at => { try { return new Date(at).toLocaleString(lang, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (_) { return String(at); } };
@@ -156,10 +302,12 @@ function createGlassAtelier036(React, ReactDOM) {
       const out = await copyText(text); if (copyTimer.current) clearTimeout(copyTimer.current); setCopy({ key, state: out === 'ok' ? 'copied' : out === 'unsupported' ? 'unsupported' : 'failed' }); copyTimer.current = setTimeout(() => { setCopy({ key: '', state: 'idle' }); copyTimer.current = null; }, 4200);
     };
     const runSelfCheck = async () => {
-      const seq = ++checkSeq.current; try { checkAbort.current?.abort(); } catch (_) {} const controller = new AbortController(); checkAbort.current = controller;
+      const seq = ++checkSeq.current; try { checkAbort.current?.abort(); } catch (_) {} const controller = makeAbortController(); checkAbort.current = controller; const signal = controller ? controller.signal : undefined;
       setCheck({ state: 'running', results: [], at: null }); try { checkRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } catch (_) {}
+      let done = false;
+      try {
       let version = null; try { version = window.__DSH_BOOT__?.release?.version || null; } catch (_) {}
-      const [hostRes, priceRes] = await Promise.all([request(preferencesPath, controller.signal), request('api/dsh-omni/deepseek-pricing', controller.signal)]);
+      const [hostRes, priceRes] = await Promise.all([request(preferencesPath, signal), request('api/dsh-omni/deepseek-pricing', signal)]);
       if (seq !== checkSeq.current) return;
       const R = (id, label, value, note, tone) => ({ id, label, value, note, tone });
       const results = [];
@@ -187,7 +335,13 @@ function createGlassAtelier036(React, ReactDOM) {
       results.push(R('modules', C.check.labels.modules, modules + ' / 8', C.check.notes.modules, modules === 8 ? 'ok' : 'warn'));
       const clipOk = Boolean(navigator.clipboard && typeof navigator.clipboard.writeText === 'function'); const execOk = typeof document.execCommand === 'function';
       results.push(R('clipboard', C.check.labels.clipboard, clipOk ? C.check.values.copyOk : execOk ? C.check.values.copyFallback : C.check.values.unknown, C.check.notes.clipboard, clipOk || execOk ? 'ok' : 'warn'));
-      setCheck({ state: 'done', results, at: Date.now() }); checkAbort.current = null;
+      setCheck({ state: 'done', results, at: Date.now() }); done = true;
+      } catch (_) {
+        if (seq === checkSeq.current) { done = true; setCheck({ state: 'error', results: [], at: Date.now() }); }
+      } finally {
+        if (checkAbort.current === controller) checkAbort.current = null;
+        if (!done && seq === checkSeq.current) setCheck(prev => prev && prev.state === 'running' ? { state: 'error', results: [], at: Date.now() } : prev);
+      }
     };
     const copyMsg = copy.key ? (copy.state === 'copied' ? C.copyOk : copy.state === 'unsupported' ? C.copyUnsupported : C.copyFail) : '';
     const copyTone = copy.state === 'copied' ? 'ok' : copy.state === 'idle' ? '' : 'error';
@@ -206,7 +360,22 @@ function createGlassAtelier036(React, ReactDOM) {
             h('span', { className: 'om36-eyebrow' }, h('i', { 'aria-hidden': true }), C.eyebrow),
             h('h1', { id: uid + '-hero-title' }, C.heroTitleA, h('span', { className: 'om36-title-accent' }, C.heroTitleB)),
             h('p', { className: 'om36-lede' }, C.lede),
-            h('div', { className: 'om36-chips' }, C.chips.map((x, i) => h('span', { key: i, className: 'om36-chip' }, i === 0 ? null : h('i', { 'aria-hidden': true }), x))),
+            h('div', { className: 'om36-chips' },
+              C.chips.map((x, i) => h('span', { key: i, className: 'om36-chip' }, i === 0 ? null : h('i', { 'aria-hidden': true }), x)),
+              updateBadge ? h('a', {
+                key: 'om36-update-badge',
+                className: 'om36-update-badge',
+                href: updateBadge.href,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+                title: fillUpdateCopy(C.updateHint, updateBadge.latest),
+                'aria-label': fillUpdateCopy(C.updateAria, updateBadge.latest),
+                'data-omni-update-badge': 'true',
+                'data-omni-update-latest': updateBadge.latest,
+                'data-omni-update-installed': updateBadge.installed,
+                'data-omni-update-readonly': 'true',
+                'data-omni-update-state': 'available'
+              }, h('i', { className: 'om36-update-dot', 'aria-hidden': true }), h('span', null, C.updateBadge + ' v' + updateBadge.latest)) : null),
             h('div', { className: 'om36-hero-actions' },
               h('button', { type: 'button', className: 'om36-btn om36-btn-primary', disabled: check.state === 'running', onClick: () => { void runSelfCheck(); } }, check.state === 'running' ? h('span', { className: 'om36-spinner', 'aria-hidden': true }) : h(Glyph, { name: 'pulse', size: 17 }), check.state === 'running' ? C.check.runningShort : check.state === 'done' ? C.check.rerun : C.check.run),
               h('button', { type: 'button', className: 'om36-btn om36-btn-ghost', onClick: () => goTo('om36-features') }, C.explore, h(Glyph, { name: 'next', size: 15 })))),
@@ -238,6 +407,7 @@ function createGlassAtelier036(React, ReactDOM) {
       WorkbenchPanel ? h(WorkbenchPanel, { key: 'omni-workbench', lang, generation }) : null,
       h('section', { id: 'om36-settings', className: 'om36-section', 'aria-labelledby': uid + '-settings-title' },
         h('header', { className: 'om36-sec-head' }, h('div', { className: 'om36-sec-copy' }, h('span', { className: 'om36-kicker' }, C.setKicker), h('h2', { className: 'om36-sec-title', id: uid + '-settings-title' }, C.setTitle), h('p', { className: 'om36-sec-sub' }, C.setSub))),
+        h('form', { id: uid + '-form', className: 'om36-form', onSubmit: save, noValidate: true },
         h('div', { className: 'om36-set-grid' },
           h('label', { className: 'om36-set om36-set-toggle om36-tone-sky' + (draft.showTitles ? ' is-on' : '') + (disabled ? ' is-disabled' : ''), htmlFor: uid + '-titles', 'data-pref': 'titles' },
             h('span', { className: 'om36-set-lead' }, h('span', { className: 'om36-icon-tile' }, h(Glyph, { name: 'names', size: 19 })), h('span', { className: 'om36-set-copy' }, h('strong', { id: uid + '-titles-label' }, C.prefs.titles.label), h('small', { id: uid + '-titles-help' }, C.prefs.titles.help))),
@@ -252,7 +422,7 @@ function createGlassAtelier036(React, ReactDOM) {
             h('span', { className: 'om36-set-lead' }, h('span', { className: 'om36-icon-tile' }, h(Glyph, { name: 'next', size: 19 })), h('span', { className: 'om36-set-copy' }, h('strong', { id: uid + '-next-label' }, C.prefs.nextAction.label), h('small', { id: uid + '-next-help' }, nextActionStore ? C.prefs.nextAction.help : C.prefs.nextActionOff.help))),
             h('span', { className: 'om36-switch' }, h('input', { type: 'checkbox', role: 'switch', id: uid + '-nextAction', 'aria-labelledby': uid + '-next-label', 'aria-describedby': uid + '-next-help', checked: nextAction.enabled, disabled: !nextActionStore, onChange: event => { if (!nextActionStore || typeof nextActionStore.set !== 'function') return; try { nextActionStore.set(Boolean(event.target.checked)); setNextAction(nextActionStore.getSnapshot()); } catch (_) {} } }), h('span', { className: 'om36-track', 'aria-hidden': true }, h('span', { className: 'om36-pearl' })))),
         ),
-        h('p', { className: 'om36-pref-note', role: 'status' }, (balanceReport.temporary || nextAction.temporary) ? C.prefs.temp : C.prefs.note),
+        h('p', { className: 'om36-pref-note', role: 'status' }, (balanceReport.temporary || nextAction.temporary) ? C.prefs.temp : C.prefs.note)),
         MemoryPanel ? h('div', { className: 'om36-memory-wrap', role: 'group', 'aria-label': C.memoryLabel }, h(MemoryPanel, { key: 'omni-memory', lang, generation })) : null,
       ),
       h('section', { id: 'om36-safety', className: 'om36-section', 'aria-labelledby': uid + '-safety-title' },
@@ -262,7 +432,7 @@ function createGlassAtelier036(React, ReactDOM) {
             h('button', { type: 'button', className: 'om36-backup-card', ref: triggerRef, 'aria-haspopup': 'dialog', 'aria-expanded': backupOpen, disabled: !settings.backup?.available, 'data-feature': 'preferences-backup-entry', onClick: event => { if (settings.backup?.available) openBackup(event); } },
               h('span', { className: 'om36-icon-tile' }, h(Glyph, { name: 'archive', size: 19 })), h('span', { className: 'om36-backup-copy' }, h('strong', null, t('backup')), h('small', null, settings.backup?.available ? t('backupMeta') + ' ' + readTime(settings.backup.savedAt) + ' · ' + t('backupVersion') + ' ' + settings.backup.version : t('noBackup'))), h('span', { className: 'om36-backup-open' }, settings.backup?.available ? t('viewBackup') : t('noBackup'), settings.backup?.available ? h(Glyph, { name: 'chevron', size: 14 }) : null)),
             h('p', { className: 'om36-data-review', 'data-feature': 'memory-backup-review-note' }, C.backupMeta))))) : h('div', { className: 'om36-state', role: 'status' }, t(settings.kind === 'loading' ? 'loading' : settings.kind === 'ready' ? 'readOnly' : 'loadFail'));
-    const main = h('section', { ref: rootRef, className: 'ag71-drawer ag71-embed ag71-atelier om36-root', 'aria-labelledby': uid + '-heading', 'data-testid': 'lanverse-omni-settings', 'data-om36-theme': dark ? 'dark' : 'light', 'data-om36-version': VER, 'data-om36-redesign': 'true' },
+    const main = h('section', { ref: rootRef, className: 'ag71-drawer ag71-embed ag71-atelier om36-root', 'aria-labelledby': uid + '-heading', 'aria-hidden': dialogKey ? 'true' : undefined, inert: dialogKey ? '' : undefined, 'data-testid': 'lanverse-omni-settings', 'data-om36-theme': dark ? 'dark' : 'light', 'data-om36-version': VER, 'data-om36-redesign': 'true' },
       h('div', { className: 'om36-shell' },
         h('header', { className: 'om36-topbar' },
           h('a', { className: 'om36-brand', href: '#om36-overview', onClick: event => { event.preventDefault(); goTo('om36-overview'); } }, h('span', { className: 'om36-brand-mark' }, Icon ? h(Icon, { name: 'brand', size: 36 }) : (brandSrc ? h('img', { src: brandSrc, alt: '', width: 36, height: 36 }) : '◎')), h('span', { className: 'om36-brand-name' }, h('strong', { id: uid + '-heading' }, C.brand), h('span', { className: 'om36-ver' }, C.version))),
@@ -272,7 +442,7 @@ function createGlassAtelier036(React, ReactDOM) {
             (settings.kind === 'loadFail' || verify) ? h('button', { type: 'button', className: 'om36-btn om36-btn-ghost om36-btn-sm', disabled: busy, onClick: () => refreshSettings(verify ? draft : null) }, t(feedback === 'verifying' ? 'verifying' : verify ? 'verify' : 'retry')) : null,
             dirty && !busy ? h('button', { type: 'button', className: 'om36-btn om36-btn-ghost om36-btn-sm', disabled, onClick: () => { setFeedback(''); setDraft(settings.preferences); edits.current = null; } }, t('discard')) : null,
             h('button', { type: 'submit', className: 'om36-btn om36-btn-primary om36-btn-sm', form: uid + '-form', disabled: disabled || !dirty }, t(feedback === 'restoring' ? 'restoring' : busy && feedback !== 'verifying' ? 'saving' : 'save')))),
-        h('form', { id: uid + '-form', className: 'om36-form', onSubmit: save, noValidate: true }, display),
+        display,
         h('footer', { className: 'om36-footer' }, h('span', null, h('i', { 'aria-hidden': true }), C.footerLeft), h('span', null, C.footerRight))));
     let portal = null;
     if (detailData) {

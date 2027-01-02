@@ -55,7 +55,16 @@ export function mountPreferences(ctx, read) {
       const opened = await ctx.storageDomain.open(BACKUP_DOMAIN);
       if (stopped) { await opened.close(); return; }
       domain = opened; table = opened.table('snapshots');
-      for (const [key, value] of table.entries()) if (key === 'latest') latest = backupSchema.parse(value);
+      let corrupt = false;
+      try {
+        for (const [key, value] of table.entries()) if (key === 'latest') {
+          try { latest = backupSchema.parse(value); } catch { latest = null; corrupt = true; }
+        }
+      } catch {
+        corrupt = true; latest = null;
+        try { const value = await table.get?.('latest'); if (value !== undefined) latest = backupSchema.parse(value); } catch { latest = null; }
+      }
+      if (corrupt && !latest) { try { await table.delete?.('latest'); } catch {} }
       if (!latest) { try { await putBackup(readCurrent()); } catch { latest = null; } }
     } catch { table = null; latest = null; }
   }).catch(() => { table = null; latest = null; });
@@ -130,6 +139,8 @@ export function mountPreferences(ctx, read) {
         // backups are ignored and can never resurrect authorization or any capability gate.
         const restored = migratePreferences(latest.preferences);
         if (PREFERENCE_KEYS.some(key => JSON.stringify(before[key]) !== JSON.stringify(restored[key]))) {
+          // Preserve the pre-restore state as a rollback point before applying the restore.
+          try { await putBackup(before); } catch { return reply({ error:'backupFailed' }, 409); }
           await configEditor.edit(target, raw => { const latestNow=readCurrent(); const still=(typeof body.expected_baseline === 'string' ? body.expected_baseline === baselineOf(latestNow) : JSON.stringify(migratePreferences(body.expected)) === JSON.stringify(latestNow)); if(!still) throw new Error('conflict'); return { ...raw, showTitles:restored.showTitles, refreshSeconds:restored.refreshSeconds }; });
         }
         return confirm(restored);

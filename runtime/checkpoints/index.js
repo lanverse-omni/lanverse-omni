@@ -2,6 +2,7 @@
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import zlib from 'node:zlib';import {createHash,randomBytes} from 'node:crypto';import {workspaceMainDirectory} from '../../workspace-compat.js';
 export const CHECKPOINT_SCHEMA='lanverse-omni.file-checkpoint.v1',CHECKPOINT_PATH='/api/dsh-omni/file-checkpoint',CHECKPOINT_TOOL='omni_file_checkpoint';
 export const CHECKPOINT_LIMITS=Object.freeze({maxFileBytes:2*1024*1024,maxFiles:4000,maxDepth:24,maxPathLength:512,maxRepoBytes:128*1024*1024,maxCheckpointsPerWorkspace:20,previewTtlMs:5*60*1000,maxTextBytes:5*1024*1024});
+const PROCESS_HELD_LOCKS=new Set();
 const EX_DIR_NAMES=new Set(['.git','node_modules','.next','.nuxt','.cache','.turbo','.parcel-cache','.dsh','.venv','venv','__pycache__','coverage','dist','build','out','target','.gradle','.idea']);const EX_FILE_NAMES=new Set(['.DS_Store','Thumbs.db','.npmrc','.netrc','.git-credentials','id_rsa','id_ed25519','.env']);const SECRET_EXT=/\.(?:pem|key|p12|pfx|jks|keystore|cer|crt|der|kdbx|gpg|pgp|age|asc)$/i;const SECRET_NAME=/(?:^\.env(?:\.|$)|(?:^|[._-])(?:secret|secrets|credential|credentials|token|tokens)(?:[._-]|$)|^\.envrc$|^\.vault|^vault\.)/i;
 const sha=b=>createHash('sha256').update(b).digest('hex');const shaText=s=>sha(Buffer.from(String(s),'utf8'));const jsonClone=o=>JSON.parse(JSON.stringify(o));const isObj=v=>Boolean(v)&&typeof v==='object'&&!Array.isArray(v);const err=(code,msg,extra={})=>Object.assign(new Error(msg),{code,...extra});
 function safeJsonWrite(file,obj,fault){const tmp=file+'.tmp-'+process.pid+'-'+randomBytes(6).toString('hex');let fd;try{fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,JSON.stringify(obj));fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fault?.('manifest-rename',{path:file});fs.renameSync(tmp,file);}catch(e){try{fd!==undefined&&fs.closeSync(fd)}catch{}try{fs.unlinkSync(tmp)}catch{}throw e;}}
@@ -19,21 +20,152 @@ function safeTarget(rootReal,rel,{allowMissingLeaf=false}={}){rel=normalizeRel(r
 function readRegularNoFollow(abs,rootReal){safeTarget(rootReal,path.relative(rootReal,abs),{allowMissingLeaf:false});const lst=fs.lstatSync(abs);const fd=fs.openSync(abs,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const fst=fs.fstatSync(fd);if(!fst.isFile()||fst.ino!==lst.ino||fst.dev!==lst.dev)throw err('CONCURRENT_CHANGE','target swapped');const buf=fs.readFileSync(fd),after=fs.fstatSync(fd);if(after.ino!==fst.ino||after.size!==buf.length||after.mtimeMs!==fst.mtimeMs)throw err('CONCURRENT_CHANGE','target changed');return {buf,mode:lst.mode&0o777,sha256:sha(buf),size:buf.length,ino:lst.ino,mtimeMs:lst.mtimeMs};}finally{fs.closeSync(fd);}}
 function fsyncDir(dir){try{const fd=fs.openSync(dir,'r');try{fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}catch{}}
 export function createFileCheckpointService(ctx,options={}){const now=options.now||Date.now,limits={...CHECKPOINT_LIMITS,...(options.limits||{})},fault=typeof options.fault==='function'?options.fault:null;const repoDir=options.repoDir||path.join(process.env.DSH_HOME||path.join(os.homedir(),'.dsh'),'lanverse-omni','file-checkpoints-v1');const objectsDir=path.join(repoDir,'objects'),snapshotsDir=path.join(repoDir,'snapshots'),previewsDir=path.join(repoDir,'previews'),journalsDir=path.join(repoDir,'journals'),lockFile=path.join(repoDir,'checkpoints.lock');let ready=false,errorCode=null,stopped=false;const stats={snapshotsCreated:0,restores:0,rollbacks:0,deletes:0,lastError:null};
- function init(){if(ready)return;ensurePrivateDir(repoDir);for(const d of [objectsDir,snapshotsDir,previewsDir,journalsDir])ensurePrivateDir(d);ready=true;}
+ function ensureLayout(){
+if(ready)return;
+ensurePrivateDir(repoDir);
+for(const d of [objectsDir,snapshotsDir,previewsDir,journalsDir])ensurePrivateDir(d);
+ready=true;
+}
+function cleanupExpiredPreviews(){
+let names=[];
+try{names=fs.readdirSync(previewsDir);}catch{return;}
+for(const name of names){
+if(!name.endsWith('.json'))continue;
+const p=path.join(previewsDir,name);
+let remove=false;
+try{
+const st=fs.lstatSync(p);
+if(st.isSymbolicLink()||!st.isFile())continue;
+const pd=JSON.parse(fs.readFileSync(p,'utf8'));
+if(!isObj(pd)||typeof pd.expiresAt!=='number'||!Number.isFinite(pd.expiresAt)||pd.expiresAt<now())remove=true;
+}catch{remove=true;}
+if(remove){try{fs.unlinkSync(p);}catch{}}
+}
+}
+function init(){ensureLayout();try{cleanupExpiredPreviews();}catch{}}
  const LOCK_STALE_MS=options.lockStaleMs??10*60*1000;const reclaimFile=lockFile+'.reclaim';
- function lockInfoStale(info,fileMtimeMs){const host=typeof info?.hostname==='string'?info.hostname:null,pid=info?.pid,at=Number.isFinite(info?.at)?info.at:null,sameHost=host===null||host===os.hostname();if(sameHost&&Number.isSafeInteger(pid)&&pid>0){if(pid===process.pid)return false;try{process.kill(pid,0);return false;}catch(e){if(e?.code==='ESRCH')return true;return false;}}if(at!==null)return now()-at>=LOCK_STALE_MS;return Number.isFinite(fileMtimeMs)&&now()-fileMtimeMs>=LOCK_STALE_MS;}
+ function lockInfoStale(info,fileMtimeMs){
+const host=typeof info?.hostname==='string'?info.hostname:null,pid=info?.pid,at=Number.isFinite(info?.at)?info.at:null,sameHost=host===null||host===os.hostname();
+if(sameHost&&Number.isSafeInteger(pid)&&pid>0){
+if(pid===process.pid){
+if(typeof info?.token==='string'&&PROCESS_HELD_LOCKS.has(info.token))return false;
+// Same PID but this process does not currently hold that token: a leftover lock from a prior process with a recycled PID. Fall through to lock-age judgement instead of process.kill(self,0).
+}else{
+try{process.kill(pid,0);return false;
+}catch(e){if(e?.code==='ESRCH')return true;return false;}
+}
+}
+if(at!==null)return now()-at>=LOCK_STALE_MS;
+return Number.isFinite(fileMtimeMs)&&now()-fileMtimeMs>=LOCK_STALE_MS;
+}
  function lockState(file){try{const st=fs.lstatSync(file);if(st.isSymbolicLink()||!st.isFile())return {exists:true,stale:false,unsafe:true};let info=null;try{info=JSON.parse(fs.readFileSync(file,'utf8'));}catch{}return {exists:true,stale:lockInfoStale(info,st.mtimeMs),info};}catch(e){if(e?.code==='ENOENT')return {exists:false,stale:false};return {exists:true,stale:false};}}
- function tryCreateLock(file){const fd=fs.openSync(file,'wx',0o600);const token=randomBytes(8).toString('hex');try{fs.writeFileSync(fd,JSON.stringify({hostname:os.hostname(),pid:process.pid,at:now(),token}));}catch(e){try{fs.closeSync(fd)}catch{};try{fs.unlinkSync(file)}catch{};throw e;}return {fd,token};}
+ function tryCreateLock(file){
+const fd=fs.openSync(file,'wx',0o600);
+const token=randomBytes(8).toString('hex');
+try{
+fs.writeFileSync(fd,JSON.stringify({hostname:os.hostname(),pid:process.pid,at:now(),token}));
+PROCESS_HELD_LOCKS.add(token);
+}
+catch(e){
+try{fs.closeSync(fd)}catch{}
+try{fs.unlinkSync(file)}catch{}
+throw e;
+}
+return {fd,token};
+}
  function tryClearStaleLock(){let rfd;try{rfd=fs.openSync(reclaimFile,'wx',0o600);}catch(e){if(e?.code==='EEXIST'){const rs=lockState(reclaimFile);if(rs.exists&&rs.stale){try{fs.unlinkSync(reclaimFile)}catch{}}return false;}throw e;}try{try{fs.writeFileSync(rfd,JSON.stringify({hostname:os.hostname(),pid:process.pid,at:now()}));}catch{}const state=lockState(lockFile);if(!state.exists)return true;if(!state.stale)return false;try{fs.unlinkSync(lockFile);return true;}catch(e){return e?.code==='ENOENT';}}finally{try{fs.closeSync(rfd)}catch{};try{fs.unlinkSync(reclaimFile)}catch{}}}
- function withLock(fn){init();let held=null;for(let attempt=0;attempt<4&&held===null;attempt++){try{held=tryCreateLock(lockFile);}catch(e){if(e?.code!=='EEXIST')throw e;const cleared=tryClearStaleLock();if(!cleared&&attempt>=2)throw err('LOCKED','another checkpoint operation is in progress');}}if(held===null)throw err('LOCKED','another checkpoint operation is in progress');try{return fn();}finally{try{fs.closeSync(held.fd)}catch{}try{const st=lockState(lockFile);if(st.exists&&st.info?.token===held.token)fs.unlinkSync(lockFile);}catch{}}}
+ function withLock(fn){
+init();
+let held=null;
+for(let attempt=0;attempt<4&&held===null;attempt++){
+try{held=tryCreateLock(lockFile);}
+catch(e){
+if(e?.code!=='EEXIST')throw e;
+const cleared=tryClearStaleLock();
+if(!cleared&&attempt>=2)throw err('LOCKED','another checkpoint operation is in progress');
+}
+}
+if(held===null)throw err('LOCKED','another checkpoint operation is in progress');
+try{
+return fn();
+}finally{
+try{fs.closeSync(held.fd)}catch{}
+PROCESS_HELD_LOCKS.delete(held.token);
+try{
+const st=lockState(lockFile);
+if(st.exists&&st.info?.token===held.token)fs.unlinkSync(lockFile);
+}catch{}
+}
+}
  function workspaces(){try{const l=ctx?.workspaceRegistry?.list?.();return Array.isArray(l)?l.filter(w=>w&&typeof w.id==='string'):[]}catch{return[]}}
  function resolveWorkspace(id){const w=workspaces().find(x=>x.id===id);if(!w)throw err('WORKSPACE_NOT_FOUND','unknown workspace');const root=workspaceMainDirectory(ctx,w);if(typeof root!=='string'||!root)throw err('ROOT_UNAVAILABLE','workspace has no canonical directory');let real;try{real=fs.realpathSync(root)}catch{throw err('ROOT_UNAVAILABLE','workspace root missing');}return {w,root:real};}
  function objectPath(hash){return path.join(objectsDir,hash.slice(0,2),hash.slice(2));}
  function readObject(hash){if(!/^[a-f0-9]{64}$/.test(hash))throw err('OBJECT_CORRUPT','bad object id');const p=objectPath(hash);let buf;try{buf=fs.readFileSync(p);const raw=zlib.inflateRawSync(buf);if(sha(raw)!==hash)throw Error('digest');return raw;}catch(e){throw err('OBJECT_CORRUPT','content object unavailable or corrupt',{object:hash});}}
- function writeObject(buf,added){const hash=sha(buf),p=objectPath(hash);if(fs.existsSync(p)){try{const old=zlib.inflateRawSync(fs.readFileSync(p));if(sha(old)!==hash)throw Error('corrupt');return hash;}catch{throw err('OBJECT_CORRUPT','existing object fails integrity check');}}const dir=path.dirname(p);fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);const comp=zlib.deflateRawSync(buf,{level:9});const tmp=p+'.tmp-'+process.pid+'-'+randomBytes(4).toString('hex');let fd;try{fault?.('object-write',{hash});fd=fs.openSync(tmp,'wx',0o600);fs.writeFileSync(fd,comp);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fs.renameSync(tmp,p);added.push(p);return hash;}catch(e){try{fd!==undefined&&fs.closeSync(fd)}catch{}try{fs.unlinkSync(tmp)}catch{}throw e;}}
+ function writeObject(buf,added,preComp=null){
+const hash=sha(buf),p=objectPath(hash);
+if(fs.existsSync(p)){
+try{
+const old=zlib.inflateRawSync(fs.readFileSync(p));
+if(sha(old)!==hash)throw Error('corrupt');
+return {hash,added:false,bytes:0};
+}
+catch{throw err('OBJECT_CORRUPT','existing object fails integrity check');}
+}
+const dir=path.dirname(p);
+fs.mkdirSync(dir,{recursive:true,mode:0o700});
+fs.chmodSync(dir,0o700);
+const comp=preComp||zlib.deflateRawSync(buf,{level:9});
+const tmp=p+'.tmp-'+process.pid+'-'+randomBytes(4).toString('hex');
+let fd;
+try{
+fault?.('object-write',{hash});
+fd=fs.openSync(tmp,'wx',0o600);
+fs.writeFileSync(fd,comp);
+fs.fsyncSync(fd);
+fs.closeSync(fd);
+fd=undefined;
+fs.renameSync(tmp,p);
+added.push(p);
+return {hash,added:true,bytes:comp.length};
+}
+catch(e){
+try{fd!==undefined&&fs.closeSync(fd)}catch{}
+try{fs.unlinkSync(tmp)}catch{}
+throw e;
+}
+}
  function repoUsage(){let bytes=0,objects=0;try{for(const d of fs.readdirSync(objectsDir)){const dp=path.join(objectsDir,d);let st;try{st=fs.lstatSync(dp)}catch{continue}if(!st.isDirectory())continue;for(const f of fs.readdirSync(dp)){try{const s=fs.lstatSync(path.join(dp,f));if(s.isFile()){bytes+=s.size;objects++;}}catch{}}}}catch{}let snapshots=0;try{snapshots=fs.readdirSync(snapshotsDir).filter(x=>x.endsWith('.json')).length}catch{}return {bytes,objects,snapshots};}
  function loadManifest(id){if(typeof id!=='string'||!/^cp-[a-z0-9-]{6,80}$/.test(id))throw err('INVALID_SNAPSHOT','invalid snapshot id');const file=path.join(snapshotsDir,id+'.json');let m;try{m=JSON.parse(fs.readFileSync(file,'utf8'));}catch{throw err('SNAPSHOT_NOT_FOUND','snapshot not found');}if(!isObj(m)||m.schema!==CHECKPOINT_SCHEMA||m.snapshotId!==id||!Array.isArray(m.entries))throw err('MANIFEST_CORRUPT','snapshot manifest invalid');return {manifest:m,file};}
- function makeSnapshotLocked({workspaceId,sessionId='',type='manual',rootInfo=null,id=null,preRestoreFor=null}={}){const info=rootInfo||resolveWorkspace(workspaceId);const walk=walkRoot(info.root,{repoDir,limits});const added=[];const entries=[];try{for(const e of walk.entries){const {buf}=readRegularNoFollow(path.join(info.root,e.path),info.root);if(sha(buf)!==e.sha256)throw err('CONCURRENT_CHANGE','file changed during snapshot');if(!fs.existsSync(objectPath(e.sha256))){const usage=repoUsage();const comp=zlib.deflateRawSync(buf,{level:9});if(usage.bytes+comp.length>limits.maxRepoBytes)throw err('QUOTA_EXCEEDED','checkpoint repository quota exceeded');}writeObject(buf,added);entries.push({path:e.path,size:e.size,mode:e.mode,sha256:e.sha256,mtimeMs:e.mtimeMs});}const createdAt=now(),sid=id||'cp-'+createdAt.toString(36)+'-'+randomBytes(4).toString('hex');const manifest={schema:CHECKPOINT_SCHEMA,formatVersion:1,snapshotId:sid,type,createdAt,workspaceId,workspaceTitle:String(info.w?.title||''),root:info.root,sessionId:String(sessionId||''),compression:'deflate-raw',objectHash:'sha256',entries,excluded:walk.excluded,summary:{...walk.summary,files:entries.length},...(preRestoreFor?{preRestoreFor}:{})};safeJsonWrite(path.join(snapshotsDir,sid+'.json'),manifest,fault);stats.snapshotsCreated++;return manifest;}catch(e){for(const p of added){try{fs.unlinkSync(p)}catch{}}throw e;}}
+ function makeSnapshotLocked({workspaceId,sessionId='',type='manual',rootInfo=null,id=null,preRestoreFor=null}={}){
+const info=rootInfo||resolveWorkspace(workspaceId);
+const walk=walkRoot(info.root,{repoDir,limits});
+const added=[],entries=[];
+let usage=repoUsage(),addedBytes=0;
+try{
+for(const e of walk.entries){
+const {buf}=readRegularNoFollow(path.join(info.root,e.path),info.root);
+if(sha(buf)!==e.sha256)throw err('CONCURRENT_CHANGE','file changed during snapshot');
+if(!fs.existsSync(objectPath(e.sha256))){
+const comp=zlib.deflateRawSync(buf,{level:9});
+if(usage.bytes+addedBytes+comp.length>limits.maxRepoBytes)throw err('QUOTA_EXCEEDED','checkpoint repository quota exceeded');
+const w=writeObject(buf,added,comp);
+if(w.added)addedBytes+=w.bytes;
+}else{
+writeObject(buf,added);
+}
+entries.push({path:e.path,size:e.size,mode:e.mode,sha256:e.sha256,mtimeMs:e.mtimeMs});
+}
+const createdAt=now(),sid=id||'cp-'+createdAt.toString(36)+'-'+randomBytes(4).toString('hex');
+const manifest={schema:CHECKPOINT_SCHEMA,formatVersion:1,snapshotId:sid,type,createdAt,workspaceId,workspaceTitle:String(info.w?.title||''),root:info.root,sessionId:String(sessionId||''),compression:'deflate-raw',objectHash:'sha256',entries,excluded:walk.excluded,summary:{...walk.summary,files:entries.length},...(preRestoreFor?{preRestoreFor}:{})};
+safeJsonWrite(path.join(snapshotsDir,sid+'.json'),manifest,fault);
+stats.snapshotsCreated++;
+return manifest;
+}
+catch(e){
+for(const p of added){try{fs.unlinkSync(p)}catch{}}
+throw e;
+}
+}
  function listSnapshots(workspaceId=null){init();const out=[];for(const f of fs.readdirSync(snapshotsDir)){if(!f.endsWith('.json'))continue;try{const m=JSON.parse(fs.readFileSync(path.join(snapshotsDir,f),'utf8'));if(isObj(m)&&m.schema===CHECKPOINT_SCHEMA&&(!workspaceId||m.workspaceId===workspaceId))out.push({snapshotId:m.snapshotId,type:m.type,createdAt:m.createdAt,workspaceId:m.workspaceId,workspaceTitle:m.workspaceTitle,root:m.root,sessionId:m.sessionId,fileCount:m.summary?.files||m.entries?.length||0,totalBytes:m.summary?.bytes||0,excludedCount:m.excluded?.length||0,summary:m.summary});}catch{}}return out.sort((a,b)=>b.createdAt-a.createdAt);}
  function diff(opts){init();const {manifest}=loadManifest(opts.checkpointId);if(!opts.workspaceId||manifest.workspaceId!==opts.workspaceId)throw err('WORKSPACE_MISMATCH','snapshot belongs to another workspace');const info=resolveWorkspace(opts.workspaceId);if(info.root!==manifest.root)throw err('ROOT_CHANGED','workspace root changed since snapshot');const cur=walkRoot(info.root,{repoDir,limits});const base=new Map(manifest.entries.map(e=>[e.path,e]));const changes=diffMaps(base,currentMap(cur));const counts={modified:0,deleted:0,added:0,currentOnly:0,unchanged:0};for(const c of changes){if(c.status==='modified')counts.modified++;else if(c.status==='deleted')counts.deleted++;else if(c.status==='unchanged')counts.unchanged++;else {counts.currentOnly++;counts.added++;}}return {snapshotId:manifest.snapshotId,workspaceId:manifest.workspaceId,createdAt:manifest.createdAt,root:manifest.root,counts,changes:changes.map(c=>{const o={path:c.path,status:c.status};if(c.status==='current-only')o.added=true;if(c.hashChanged!==undefined)o.hashChanged=c.hashChanged;if(c.modeChanged!==undefined)o.modeChanged=c.modeChanged;if(c.baseline)o.baseline={sha256:c.baseline.sha256,mode:c.baseline.mode,size:c.baseline.size};if(c.current)o.current={sha256:c.current.sha256,mode:c.current.mode,size:c.current.size};return o;}),excluded:cur.excluded};}
  function previewUndo({workspaceId,safetyCheckpointId,sessionId=''}){
@@ -68,7 +200,7 @@ export function createFileCheckpointService(ctx,options={}){const now=options.no
   if(s.status==='deleted'){const t=safeTarget(info.root,s.path,{allowMissingLeaf:true});if(t.exists||lstatExists(path.join(info.root,s.path)))throw err('CONFLICT','baseline changed: path now exists');return;}
   const t=safeTarget(info.root,s.path);if(t.target!==path.join(info.root,s.path))throw err('ROOT_ESCAPE','unsafe target');const c=currentMap(walkRoot(info.root,{repoDir,limits})).get(s.path);if(!c||c.sha256!==s.baseline.sha256||c.mode!==s.baseline.mode)throw err('CONFLICT','baseline changed before restore');
  }
- function restore(input){init();const {pd,info,manifest}=verifyPending(input);return withLock(()=>{
+ function restore(input){ensureLayout();const {pd,info,manifest}=verifyPending(input);return withLock(()=>{
   for(const s of pd.selected)checkBaseline(s,info);
   const targets=pd.selected.map(s=>{
    const entry=manifest.entries.find(e=>e.path===s.path);
@@ -107,8 +239,60 @@ export function createFileCheckpointService(ctx,options={}){const now=options.no
   stats.restores++;try{fs.unlinkSync(path.join(previewsDir,pd.previewId+'.json'));}catch{}
   return {ok:true,restored:pd.selected.filter(x=>x.status!=='remove').map(x=>x.path),removed:pd.selected.filter(x=>x.status==='remove').map(x=>x.path),preservedCurrentOnly:pd.currentOnlyPreserved,safetyCheckpointId:pre.snapshotId,checkpointId:pd.checkpointId,prunedDirs:pruneRes.removed,leftoverDirs:pruneRes.leftover,undo:{undoOf:pre.snapshotId,checkpointId:pre.snapshotId,previewRestoreAction:'previewRestore',note:'Read-only preview: call previewRestore with {workspaceId, undoOf: safetyCheckpointId}; then restore with the returned previewId/baselineHash/paths and explicit confirm:true. Undo reverts files written or removed by this operation, removes only directories created by that restore when empty, and refuses if files changed afterwards.'}};
  });}
- function removeSnapshot(input){init();return withLock(()=>{const {manifest}=loadManifest(input.checkpointId);if(input.workspaceId&&manifest.workspaceId!==input.workspaceId)throw err('WORKSPACE_MISMATCH','snapshot belongs to another workspace');try{fs.unlinkSync(path.join(snapshotsDir,manifest.snapshotId+'.json'));}catch{throw err('SNAPSHOT_NOT_FOUND','snapshot not found');}try{fs.unlinkSync(path.join(journalsDir,manifest.snapshotId+'.json'));}catch{}const refs=new Set();for(const f of fs.readdirSync(snapshotsDir)){if(!f.endsWith('.json'))continue;try{const m=JSON.parse(fs.readFileSync(path.join(snapshotsDir,f),'utf8'));for(const e of m.entries||[])refs.add(e.sha256);}catch{}}for(const d of fs.readdirSync(objectsDir)){const dp=path.join(objectsDir,d);for(const f of fs.readdirSync(dp)){const h=d+f;if(!refs.has(h))try{fs.unlinkSync(path.join(dp,f))}catch{}}}stats.deletes++;return {ok:true,deleted:manifest.snapshotId,projectFilesTouched:false};});}
- const api={status(){init();return {ok:true,schema:CHECKPOINT_SCHEMA,ready:true,repoDir,usage:repoUsage(),limits,stats:{...stats},mode:'explicit-user-invoked-only',automaticSnapshots:false};},list({workspaceId=null}={}){return {ok:true,snapshots:listSnapshots(workspaceId),usage:repoUsage()};},create(input){return withLock(()=>{const wid=input?.workspaceId;const count=listSnapshots(wid).filter(x=>x.type==='manual').length;if(count>=limits.maxCheckpointsPerWorkspace)throw err('CHECKPOINT_LIMIT_REACHED','manual checkpoint limit reached for this workspace; delete an old checkpoint first',{limit:limits.maxCheckpointsPerWorkspace});return makeSnapshotLocked({workspaceId:wid,sessionId:input?.sessionId,type:'manual'});});},diff,previewRestore,restore,removeSnapshot};return {api,withLock,listSnapshots,repoDir,limits,get stats(){return stats}};}
+ function removeSnapshot(input){
+init();
+return withLock(()=>{
+const {manifest}=loadManifest(input.checkpointId);
+if(input.workspaceId&&manifest.workspaceId!==input.workspaceId)throw err('WORKSPACE_MISMATCH','snapshot belongs to another workspace');
+try{fs.unlinkSync(path.join(snapshotsDir,manifest.snapshotId+'.json'));}
+catch{throw err('SNAPSHOT_NOT_FOUND','snapshot not found');}
+try{fs.unlinkSync(path.join(journalsDir,manifest.snapshotId+'.json'));}catch{}
+try{
+for(const f of fs.readdirSync(previewsDir)){
+if(!f.endsWith('.json'))continue;
+const p=path.join(previewsDir,f);
+try{
+const pd=JSON.parse(fs.readFileSync(p,'utf8'));
+if(isObj(pd)&&(pd.checkpointId===manifest.snapshotId||pd.undoOf===manifest.snapshotId))fs.unlinkSync(p);
+}catch{}
+}
+}catch{}
+const refs=new Set();
+let safe=true;
+let files=[];
+try{files=fs.readdirSync(snapshotsDir);}catch{safe=false;}
+for(const f of files){
+if(!f.endsWith('.json'))continue;
+try{
+const m=JSON.parse(fs.readFileSync(path.join(snapshotsDir,f),'utf8'));
+if(!isObj(m)||m.schema!==CHECKPOINT_SCHEMA||!Array.isArray(m.entries)){safe=false;break;}
+for(const e of m.entries){
+if(!isObj(e)||typeof e.sha256!=='string'||!/^[a-f0-9]{64}$/.test(e.sha256)){safe=false;break;}
+refs.add(e.sha256);
+}
+if(!safe)break;
+}catch{safe=false;break;}
+}
+if(safe){
+let dirs=[];
+try{dirs=fs.readdirSync(objectsDir);}catch{dirs=[];}
+for(const d of dirs){
+const dp=path.join(objectsDir,d);
+let of=[];
+try{const st=fs.lstatSync(dp);if(!st.isDirectory())continue;of=fs.readdirSync(dp);}catch{continue;}
+for(const f of of){
+const h=d+f;
+if(!refs.has(h))try{fs.unlinkSync(path.join(dp,f))}catch{}
+}
+}
+}
+stats.deletes++;
+const out={ok:true,deleted:manifest.snapshotId,projectFilesTouched:false};
+if(!safe){out.gcSkipped=true;out.gcSkipReason='CORRUPT_MANIFEST';}
+return out;
+});
+}
+ const api={status(){init();return {ok:true,schema:CHECKPOINT_SCHEMA,ready:true,usage:repoUsage(),limits,stats:{...stats},mode:'explicit-user-invoked-only',automaticSnapshots:false};},list({workspaceId=null}={}){return {ok:true,snapshots:listSnapshots(workspaceId),usage:repoUsage()};},create(input){return withLock(()=>{const wid=input?.workspaceId;const count=listSnapshots(wid).filter(x=>x.type==='manual').length;if(count>=limits.maxCheckpointsPerWorkspace)throw err('CHECKPOINT_LIMIT_REACHED','manual checkpoint limit reached for this workspace; delete an old checkpoint first',{limit:limits.maxCheckpointsPerWorkspace});return makeSnapshotLocked({workspaceId:wid,sessionId:input?.sessionId,type:'manual'});});},diff,previewRestore,restore,removeSnapshot};return {api,withLock,listSnapshots,repoDir,limits,get stats(){return stats}};}
 
 // ---- Owner entry points: explicit user-invoked tool + owner local API. No timers, no background snapshots, no network. ----
 const CHECKPOINT_ACTIONS=['status','list','create','diff','previewRestore','restore','removeSnapshot'];

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { MESSAGES_VERSION, MESSAGE_LIMITS, MessageError, normalizeMessageSend, messageFingerprint, createMessage, hydrateMessage, publicMessage, stateOf, messageRecordSchema } from './protocol.js';
 
 export const MESSAGES_PATH = '/api/dsh-omni/collaboration/messages';
+export const MESSAGE_RETENTION = Object.freeze({ maxMessages:2000 });
+export const MESSAGE_RECOVERY_TIMEOUT_MS = 1500;
 const DOMAIN={ name:'lanverse_messages', version:1, layout:'per-record', tables:{ messages:{ valueSchema:messageRecordSchema } } };
 const newId=prefix=>prefix+'-'+randomUUID();
 const plain=value=>structuredClone(value);
@@ -21,8 +23,12 @@ async function recoverDelivery(delivery,recipient,history) {
   const before=delivery.state;
   if(before==='pending'){ delivery.state='unknown'; delivery.reason='host-restarted-before-confirmation'; delivery.updatedAt=Date.now(); }
   if(!['pending','queued','unknown','reconcile'].includes(before)) return;
-  const events=await history(recipient); let active=null;
-  for(const { event } of events){
+  const found=await history(recipient);
+  // A timeout or failed history read cannot prove the delivery is absent. Keep queued queued
+  // (and unknown/reconcile untouched) instead of falsely reconciling it.
+  if(!found?.ok) return;
+  let active=null;
+  for(const { event } of found.records){
     if(event?.type==='turn/start') active=event.data?.turn;
     if(event?.type==='user/message'&&event.data?.id===delivery.messageId){ delivery.state='consumed'; delivery.reason=null; delivery.turn=event.data.turn??active??delivery.turn; delivery.updatedAt=Date.now(); return; }
   }
@@ -37,16 +43,58 @@ export function mountMessages(ctx) {
   let domain,table,stopped=false,unavailable=false,opening;
   let tail=Promise.resolve();
   const serial=operation=>{ const result=tail.catch(()=>{}).then(operation); tail=result.catch(()=>{}); return result; };
+  const evictionProtected=(message,now)=>{
+    if(message.delivery?.state==='pending'||message.delivery?.state==='unknown') return true;
+    if(message.reply?.delivery?.state==='pending'||message.reply?.delivery?.state==='unknown') return true;
+    if(message.expectsReply===true&&!message.reply&&message.expiresAt!==null&&message.expiresAt>now) return true;
+    return false;
+  };
+  const deleteStored=async id=>{
+    try{
+      if(typeof table?.delete==='function') await table.delete(id);
+      else if(typeof table?.deleteMany==='function') await table.deleteMany([id]);
+    }catch{ warn('could not delete an evicted message record'); }
+  };
+  const trimMessages=async keepIds=>{
+    if(messages.size<=MESSAGE_RETENTION.maxMessages) return;
+    const now=Date.now();
+    const candidates=[...messages.values()]
+      .filter(message=>message.replyTo===null&&!evictionProtected(message,now)&&!(keepIds&&keepIds.has(message.id)))
+      .sort((a,b)=>(a.createdAt||0)-(b.createdAt||0)||String(a.id).localeCompare(String(b.id)));
+    let remaining=messages.size;
+    for(const message of candidates){
+      if(remaining<=MESSAGE_RETENTION.maxMessages) break;
+      await deleteStored(message.id);
+      messages.delete(message.id); remaining--;
+    }
+  };
   opening=Promise.resolve().then(async()=>{
     const opened=await ctx.storageDomain.open(DOMAIN);
     if(stopped){ await opened.close(); return []; }
     domain=opened; table=domain.table('messages');
-    const pages=new Map(),budget=AbortSignal.timeout(5000);
-    const history=id=>{ if(!pages.has(id)) pages.set(id,Promise.resolve().then(async()=>{ if(!ctx.sessionController.events||budget.aborted) return []; const page=await ctx.sessionController.events({ address:{ kind:'session', sessionId:id }, maxMessages:48 },budget); return page.records; }).catch(()=>[])); return pages.get(id); };
+    const pages=new Map();
+    const history=id=>{
+      if(!pages.has(id)) pages.set(id,(async()=>{
+        if(typeof ctx.sessionController?.events!=='function') return { ok:false, records:[] };
+        const controller=new AbortController();
+        const timer=setTimeout(()=>controller.abort(),MESSAGE_RECOVERY_TIMEOUT_MS); timer.unref?.();
+        const timedOut=new Promise((_,reject)=>{
+          const fail=()=>reject(Object.assign(new Error('history timeout'),{ name:'TimeoutError' }));
+          if(controller.signal.aborted) fail(); else controller.signal.addEventListener('abort',fail,{ once:true });
+        });
+        try{
+          const page=await Promise.race([Promise.resolve().then(()=>ctx.sessionController.events({ address:{ kind:'session', sessionId:id }, maxMessages:48 },controller.signal)),timedOut]);
+          return { ok:true, records:Array.isArray(page?.records)?page.records:[] };
+        }catch{ return { ok:false, records:[] }; }
+        finally{ clearTimeout(timer); }
+      })());
+      return pages.get(id);
+    };
     const loaded=[];
     for(const [key,raw] of table.entries()){
       try{ const message=hydrateMessage(messageRecordSchema.parse(plain(raw))); if(message.id!==key) continue; const before=JSON.stringify(message); await recoverDelivery(message.delivery,message.recipient,history); if(message.reply) await recoverDelivery(message.reply.delivery,message.reply.recipient,history); messages.set(message.id,message); loaded.push(message); if(JSON.stringify(message)!==before) await table.put(message.id,plain(message)); }catch{ warn('ignored an invalid stored message record'); }
     }
+    await trimMessages();
     return loaded;
   }).catch(error=>{ unavailable=true; warn('message storage could not be opened: '+String(error?.code??error?.name??'error')); return []; });
   const ready=async()=>{ await opening; if(unavailable||!table) throw new MessageError('MESSAGES_UNAVAILABLE','lightweight message storage is unavailable'); };
@@ -123,7 +171,7 @@ export function mountMessages(ctx) {
     const roots=[...messages.values()].filter(message=>message.sender===caller&&message.requestId===input.request_id); const replies=[...messages.values()].filter(message=>message.reply?.sender===caller&&message.reply.requestId===input.request_id);
     if(!roots.length&&!replies.length) return null;
     if(input.reply_to!==null){ if(replies.length!==1||roots.length||replies[0].id!==input.reply_to||replies[0].reply.fingerprint!==fp) throw new MessageError('REQUEST_ID_CONFLICT','this request_id was already used for different message content'); const parent=replies[0]; await assertCallerExisting(caller); const reply=parent.reply; let retried=false; if(reply.delivery.state==='failed') retried=await retryFailed(parent,reply.delivery,replyText(parent),reply.recipient,reply.sender); return { ...receipt(parent,reply), deduplicated:true, retried, state:'answered' }; }
-    if(input.multi){ const expected=[...input.targets].sort(), actual=roots.map(message=>message.recipient).sort(), batchId=roots[0].batchId; if(replies.length||!batchId||roots.length>input.targets.length||roots.some(message=>message.fingerprint!==fp||message.batchId!==batchId)||new Set(actual).size!==actual.length||actual.some(target=>!expected.includes(target))) throw new MessageError('REQUEST_ID_CONFLICT','this request_id was already used for different message content or recipients'); await assertCallerExisting(caller); for(const [index,target] of [...input.targets].sort().entries()){ let message=roots.find(item=>item.recipient===target); if(!message){ await ordinaryTarget(caller,target,new AbortController().signal); message=createMessage({ id:newId('msg'),messageId:randomUUID(),sender:caller,recipient:target,input,now:Date.now(),batch:{ id:batchId,size:input.targets.length,index } }); await persist(message); messages.set(message.id,message); roots.push(message); await deliver(message,message.delivery,rootText(message),message.recipient,caller); continue; } if(message.delivery.state==='failed') await retryFailed(message,message.delivery,rootText(message),message.recipient,caller); else if(message.delivery.state==='pending') await deliver(message,message.delivery,rootText(message),message.recipient,caller); } const rows=batchReceipts(roots).map(row=>({ ...row,deduplicated:true })); return { batch_id:batchId, messages:rows, partial:rows.some(row=>!['queued','consumed'].includes(row.delivery.state)), deduplicated:true }; }
+    if(input.multi){ const expected=[...input.targets].sort(), actual=roots.map(message=>message.recipient).sort(), batchId=roots[0].batchId; if(replies.length||!batchId||roots.length>input.targets.length||roots.some(message=>message.fingerprint!==fp||message.batchId!==batchId)||new Set(actual).size!==actual.length||actual.some(target=>!expected.includes(target))) throw new MessageError('REQUEST_ID_CONFLICT','this request_id was already used for different message content or recipients'); await assertCallerExisting(caller); const added=[]; for(const [index,target] of [...input.targets].sort().entries()){ let message=roots.find(item=>item.recipient===target); if(!message){ await ordinaryTarget(caller,target,new AbortController().signal); message=createMessage({ id:newId('msg'),messageId:randomUUID(),sender:caller,recipient:target,input,now:Date.now(),batch:{ id:batchId,size:input.targets.length,index } }); await persist(message); messages.set(message.id,message); added.push(message.id); roots.push(message); await deliver(message,message.delivery,rootText(message),message.recipient,caller); continue; } if(message.delivery.state==='failed') await retryFailed(message,message.delivery,rootText(message),message.recipient,caller); else if(message.delivery.state==='pending') await deliver(message,message.delivery,rootText(message),message.recipient,caller); } if(added.length) await trimMessages(new Set(added)); const rows=batchReceipts(roots).map(row=>({ ...row,deduplicated:true })); return { batch_id:batchId, messages:rows, partial:rows.some(row=>!['queued','consumed'].includes(row.delivery.state)), deduplicated:true }; }
     if(replies.length||roots.length!==1||roots[0].fingerprint!==fp||input.target!==roots[0].recipient) throw new MessageError('REQUEST_ID_CONFLICT','this request_id was already used for different message content'); const message=roots[0]; await assertCallerExisting(caller); let retried=false; if(message.delivery.state==='failed') retried=await retryFailed(message,message.delivery,rootText(message),message.recipient,caller); return { ...receipt(message), deduplicated:true, retried, state:stateOf(message) };
   };
   const tools=[];
@@ -139,11 +187,12 @@ export function mountMessages(ctx) {
           for(const target of input.targets){ await ordinaryTarget(caller,target,exec.signal); if(recentCount(caller,target,now)>=MESSAGE_LIMITS.MAX_SENDS_PER_PAIR) throw new MessageError('MESSAGE_RATE_LIMIT','too many lightweight messages to this session in the current window'); }
           const batch={ id:newId('batch'), size:input.targets.length }, ordered=[...input.targets].sort(), records=ordered.map((recipient,index)=>createMessage({ id:newId('msg'), messageId:randomUUID(), sender:caller, recipient, input, now, batch:{ ...batch,index } }));
           for(const message of records){ await persist(message); messages.set(message.id,message); }
+          await trimMessages(new Set(records.map(message=>message.id)));
           for(const message of records){ await deliver(message,message.delivery,rootText(message),message.recipient,caller); }
           const rows=batchReceipts(records).map(row=>({ ...row,deduplicated:false })); return { batch_id:batch.id, messages:rows, partial:rows.some(row=>row.delivery.state==='failed'), deduplicated:false };
         }
-        if(input.reply_to!==null){ const parent=messages.get(input.reply_to); if(!parent) throw new MessageError('MESSAGE_NOT_FOUND','no such lightweight message to reply to'); if(!parent.expectsReply||parent.replyTo!==null) throw new MessageError('NOT_REPLYABLE','this message does not accept a reply'); if(parent.recipient!==caller) throw new MessageError('FORBIDDEN_ACTION','only the addressed recipient can reply to this request'); if(input.target!==parent.sender) throw new MessageError('TARGET_MISMATCH','a reply must target the original sender'); if(parent.reply) throw new MessageError('ALREADY_ANSWERED','this request already has its single terminal reply'); if(parent.expiresAt<=now) throw new MessageError('MESSAGE_EXPIRED','this request has expired and cannot be answered'); await ordinaryTarget(caller,input.target,exec.signal); const next=plain(parent); next.reply={ id:newId('reply'),sender:caller,recipient:parent.sender,requestId:input.request_id,fingerprint:fp,body:input.body,createdAt:now,delivery:{ messageId:randomUUID(),state:'pending',createdAt:now,updatedAt:now,turn:null,reason:null } }; next.updatedAt=now; await persist(next); messages.set(next.id,next); await deliver(next,next.reply.delivery,replyText(next),next.reply.recipient,caller); return { ...receipt(next,next.reply),deduplicated:false,state:'answered' }; }
-        await ordinaryTarget(caller,input.target,exec.signal); if(recentCount(caller,input.target,now)>=MESSAGE_LIMITS.MAX_SENDS_PER_PAIR) throw new MessageError('MESSAGE_RATE_LIMIT','too many lightweight messages to this session in the current window'); enforceLoops(caller,input.target,input.expects_reply,now); const message=createMessage({ id:newId('msg'),messageId:randomUUID(),sender:caller,recipient:input.target,input,now }); await persist(message); messages.set(message.id,message); await deliver(message,message.delivery,rootText(message),message.recipient,caller); return { ...receipt(message),deduplicated:false,state:stateOf(message) };
+        if(input.reply_to!==null){ const parent=messages.get(input.reply_to); if(!parent) throw new MessageError('MESSAGE_NOT_FOUND','no such lightweight message to reply to'); if(!parent.expectsReply||parent.replyTo!==null) throw new MessageError('NOT_REPLYABLE','this message does not accept a reply'); if(parent.recipient!==caller) throw new MessageError('FORBIDDEN_ACTION','only the addressed recipient can reply to this request'); if(input.target!==parent.sender) throw new MessageError('TARGET_MISMATCH','a reply must target the original sender'); if(parent.reply) throw new MessageError('ALREADY_ANSWERED','this request already has its single terminal reply'); if(parent.expiresAt<=now) throw new MessageError('MESSAGE_EXPIRED','this request has expired and cannot be answered'); await ordinaryTarget(caller,input.target,exec.signal); const next=plain(parent); next.reply={ id:newId('reply'),sender:caller,recipient:parent.sender,requestId:input.request_id,fingerprint:fp,body:input.body,createdAt:now,delivery:{ messageId:randomUUID(),state:'pending',createdAt:now,updatedAt:now,turn:null,reason:null } }; next.updatedAt=now; await persist(next); messages.set(next.id,next); await trimMessages(new Set([next.id])); await deliver(next,next.reply.delivery,replyText(next),next.reply.recipient,caller); return { ...receipt(next,next.reply),deduplicated:false,state:'answered' }; }
+        await ordinaryTarget(caller,input.target,exec.signal); if(recentCount(caller,input.target,now)>=MESSAGE_LIMITS.MAX_SENDS_PER_PAIR) throw new MessageError('MESSAGE_RATE_LIMIT','too many lightweight messages to this session in the current window'); enforceLoops(caller,input.target,input.expects_reply,now); const message=createMessage({ id:newId('msg'),messageId:randomUUID(),sender:caller,recipient:input.target,input,now }); await persist(message); messages.set(message.id,message); await trimMessages(new Set([message.id])); await deliver(message,message.delivery,rootText(message),message.recipient,caller); return { ...receipt(message),deduplicated:false,state:stateOf(message) };
       });
     }));
   tools.push(tool('omni_message_watch',
@@ -159,14 +208,5 @@ export function mountMessages(ctx) {
   for(const definition of tools) ctx.tools.register(definition);
   const turns=new Map();
   ctx.on('session/event',(session,event)=>{ const recipientId=session.id; if(stopped||!['user/message','turn/start','turn/end'].includes(event?.type)) return; void serial(async()=>{ await ready(); if(event.type==='turn/start') turns.set(recipientId,event.data?.turn); if(event.type==='turn/end'&&turns.get(recipientId)===event.data?.turn) turns.delete(recipientId); if(event.type!=='user/message'||typeof event.data?.id!=='string') return; for(const current of [...messages.values()]){ let changed=false,next=null; for(const [delivery,recipient,isReply] of [[current.delivery,current.recipient,false],[current.reply?.delivery,current.reply?.recipient,true]]){ if(!delivery||recipient!==recipientId||delivery.messageId!==event.data.id||delivery.state==='consumed') continue; next??=plain(current); const target=isReply?next.reply.delivery:next.delivery; target.state='consumed'; target.reason=null; target.turn=event.data.turn??turns.get(recipientId)??null; target.updatedAt=Date.now(); changed=true; } if(changed){ await persist(next); messages.set(next.id,next); } } }).catch(()=>warn('could not save lightweight message receipt')); });
-  if(ctx.connection?.fetch?.register) ctx.connection.fetch.register({
-    path:MESSAGES_PATH, methods:['GET'], requestBody:'buffered',
-    fetch:async request=>{
-      try{ await ready(); const url=new URL(request.url),session=url.searchParams.get('session_id'); if(session===null||!session) return Response.json({ error:'sessionRequired' },{ status:422 }); try{ await requireReader(session); }catch{ return Response.json({ error:'forbidden' },{ status:403 }); }
-        const rows=[...messages.values()].filter(message=>message.sender===session||message.recipient===session).sort((a,b)=>b.updatedAt-a.updatedAt).map(message=>plain(publicMessage(message)));
-        return Response.json({ version:MESSAGES_VERSION, enabled:true, messages:rows },{ headers:{ 'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff' } });
-      }catch{ return Response.json({ error:'unavailable' },{ status:503,headers:{ 'Cache-Control':'private, no-store' } }); }
-    },
-  });
   ctx.effect(()=>async()=>{ stopped=true; await opening; await tail.catch(()=>{}); await domain?.close(); },'lanverse-omni: lightweight message store');
 }

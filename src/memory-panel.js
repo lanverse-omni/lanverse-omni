@@ -2,7 +2,8 @@
 // 只经同源 POST /api/dsh-omni/memory/v2；不读取模型、隐藏推理或第三方数据；不新增模型调用。
 const OMNI_MEMORY_V2_CLIENT_PATH = 'api/dsh-omni/memory/v2';
 function createOmniMemoryPanel(React) {
-  const { createElement: h, useState, useEffect, useRef } = React;
+  const { createElement: h, useState, useEffect, useRef, useId } = React;
+  const useStableId = typeof useId === 'function' ? useId : () => { const fallback = useRef(null); if (fallback.current === null) fallback.current = 'mem'; return fallback.current; };
   const T = {
     zh: {
       kicker: '长期记忆 · 本地规则', title: '记住明确的约定，不偷看对话',
@@ -39,6 +40,48 @@ function createOmniMemoryPanel(React) {
       foot: 'Stored only in the local DSH data directory; no sync, no third-party service. Deletion only prevents future recall; old session logs and past answers are not retroactively erased.',
     },
   };
+  /* Focus the alertdialog's safe (cancel) action when it appears; Escape cancels and focus returns to the trigger (or the panel when the trigger was replaced). */
+  function useAlertDismiss(active, triggerRef, onCancel, fallbackRef) {
+    const boxRef = useRef(null), cancelRef = useRef(onCancel);
+    cancelRef.current = onCancel;
+    useEffect(() => {
+      if (!active) return undefined;
+      let timer = null;
+      try {
+        timer = setTimeout(() => {
+          try {
+            const box = boxRef.current;
+            const find = selector => (box && typeof box.querySelector === 'function' ? box.querySelector(selector) : null);
+            const target = find('[data-mem-cancel="true"]:not(:disabled)') || find('button:not(:disabled)') || box;
+            try { target?.focus?.(); } catch (_) {}
+          } catch (_) {}
+        }, 30);
+      } catch (_) {}
+      const onKey = ev => {
+        if (!ev || ev.key !== 'Escape') return;
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (_) {}
+        try { cancelRef.current?.(); } catch (_) {}
+      };
+      try { document.addEventListener('keydown', onKey, true); } catch (_) {}
+      return () => {
+        try { if (timer) clearTimeout(timer); } catch (_) {}
+        try { document.removeEventListener('keydown', onKey, true); } catch (_) {}
+        const restore = () => {
+          let target = triggerRef && triggerRef.current;
+          try {
+            if (!target || target.isConnected === false) {
+              const panel = fallbackRef && fallbackRef.current;
+              const find = selector => (panel && typeof panel.querySelector === 'function' ? panel.querySelector(selector) : null);
+              target = find('.lv-mem2-clear .lv-mem2-btn') || panel || target;
+            }
+          } catch (_) { target = triggerRef && triggerRef.current; }
+          try { target?.focus?.(); } catch (_) {}
+        };
+        try { setTimeout(restore, 0); } catch (_) { restore(); }
+      };
+    }, [active]);
+    return boxRef;
+  }
   return function OmniMemoryPanel({ lang = 'zh', generation }) {
     const dict = T[lang] || T.zh; const t = k => dict[k] ?? T.zh[k] ?? k;
     const [open, setOpen] = useState(false);
@@ -53,7 +96,13 @@ function createOmniMemoryPanel(React) {
     const [showAdd, setShowAdd] = useState(false); const [add, setAdd] = useState({ kind: 'fact', title: '', body: '', tags: '', global: false });
     const [confirmClear, setConfirmClear] = useState(false); const [reviewConfirm, setReviewConfirm] = useState(null);
     const [refreshKey, setRefreshKey] = useState(0);
-    const metaRev = useRef(0), listRev = useRef(0), alive = useRef(true), uid = 'lv-mem2';
+    const reactId = useStableId();
+    const uid = 'lv-mem2-' + (String(reactId).replace(/[^A-Za-z0-9_-]/g, '') || 'id');
+    const metaRev = useRef(0), listRev = useRef(0), alive = useRef(true);
+    const panelRef = useRef(null), reviewTrigger = useRef(null), deleteTrigger = useRef(null), clearTrigger = useRef(null);
+    const reviewBoxRef = useAlertDismiss(Boolean(reviewConfirm), reviewTrigger, () => setReviewConfirm(null), panelRef);
+    const deleteBoxRef = useAlertDismiss(Boolean(confirmDelete), deleteTrigger, () => setConfirmDelete(null), panelRef);
+    const clearBoxRef = useAlertDismiss(Boolean(confirmClear), clearTrigger, () => setConfirmClear(false), panelRef);
     useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
     useEffect(() => {
       let owner; try { owner = generation?.getSnapshot?.(); } catch (_) { owner = undefined; }
@@ -72,16 +121,6 @@ function createOmniMemoryPanel(React) {
         let data = null; try { data = await response.json(); } catch (_) {}
         return { ok: Boolean(response.ok), status: response.status, data };
       } catch (_) { return { ok: false, status: 0, data: { ok: false, error: 'NETWORK' } }; }
-    };
-    const refreshContext = async () => {
-      const rev = ++metaRev.current;
-      setMeta(m => ({ ...m, kind: m.info ? m.kind : 'loading', error: null }));
-      const r = await request({ action: 'context' });
-      if (!alive.current || rev !== metaRev.current) return;
-      if (!r.ok || !r.data?.ok) { setMeta(m => ({ ...m, kind: 'error', error: r.data?.error || 'HTTP_' + r.status })); return; }
-      const wss = Array.isArray(r.data.workspaces) ? r.data.workspaces : [];
-      setMeta({ kind: 'ready', workspaces: wss, autoEnabled: Boolean(r.data.autoEnabled), info: r.data.info || null, error: null });
-      setWs(prev => wss.some(w => w.id === prev) ? prev : (wss[0]?.id || ''));
     };
     useEffect(() => { let cancelled = false; const rev = ++metaRev.current; (async () => {
       if (!cancelled) setMeta(m => ({ ...m, kind: m.info ? m.kind : 'loading', error: null }));
@@ -181,10 +220,10 @@ function createOmniMemoryPanel(React) {
               h('div', { className: 'lv-mem2-review-old' }, h('strong', null, t('reviewOld')), old ? h('p', null, old.body) : h('p', { className: 'lv-mem2-alert' }, t('reviewMissingOld')), old ? h('div', { className: 'lv-mem2-source' }, sourceLine(old)) : null),
               h('div', { className: 'lv-mem2-review-new' }, h('strong', null, t('reviewNew')), h('p', null, r.body), h('div', { className: 'lv-mem2-source' }, sourceLine(r))),
               h('div', { className: 'lv-mem2-actions' },
-                h('button', { type: 'button', className: 'lv-mem2-btn is-primary', disabled: busy || !old || r.withheld, 'aria-expanded': confirming === 'adopt', onClick: () => { setNotice(null); setReviewConfirm(confirming === 'adopt' ? null : { id: r.id, rev: r.revision, decision: 'adopt' }); } }, t('reviewAdopt')),
-                h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy || !old, 'aria-expanded': confirming === 'keep', onClick: () => { setNotice(null); setReviewConfirm(confirming === 'keep' ? null : { id: r.id, rev: r.revision, decision: 'keep' }); } }, t('reviewKeep')),
-                h('button', { type: 'button', className: 'lv-mem2-btn is-danger', disabled: busy, 'aria-expanded': confirming === 'delete', onClick: () => { setNotice(null); setReviewConfirm(confirming === 'delete' ? null : { id: r.id, rev: r.revision, decision: 'delete' }); } }, t('reviewDelete'))),
-              confirming ? h('div', { className: 'lv-mem2-confirm', role: 'alertdialog', 'aria-label': t('reviewConfirm' + cap) }, h('p', null, t('reviewConfirm' + cap)), h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'button', className: confirming === 'delete' ? 'lv-mem2-btn is-danger-solid' : 'lv-mem2-btn is-primary', disabled: busy, onClick: () => decide(confirming) }, t('review' + cap)), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, onClick: () => setReviewConfirm(null) }, t('reviewCancel')))) : null);
+                h('button', { type: 'button', className: 'lv-mem2-btn is-primary', disabled: busy || !old || r.withheld, 'aria-expanded': confirming === 'adopt', onClick: event => { setNotice(null); if (confirming === 'adopt') setReviewConfirm(null); else { reviewTrigger.current = event?.currentTarget || null; setReviewConfirm({ id: r.id, rev: r.revision, decision: 'adopt' }); } } }, t('reviewAdopt')),
+                h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy || !old, 'aria-expanded': confirming === 'keep', onClick: event => { setNotice(null); if (confirming === 'keep') setReviewConfirm(null); else { reviewTrigger.current = event?.currentTarget || null; setReviewConfirm({ id: r.id, rev: r.revision, decision: 'keep' }); } } }, t('reviewKeep')),
+                h('button', { type: 'button', className: 'lv-mem2-btn is-danger', disabled: busy, 'aria-expanded': confirming === 'delete', onClick: event => { setNotice(null); if (confirming === 'delete') setReviewConfirm(null); else { reviewTrigger.current = event?.currentTarget || null; setReviewConfirm({ id: r.id, rev: r.revision, decision: 'delete' }); } } }, t('reviewDelete'))),
+              confirming ? h('div', { className: 'lv-mem2-confirm', role: 'alertdialog', 'aria-label': t('reviewConfirm' + cap), ref: reviewBoxRef, tabIndex: -1, 'data-mem-alert': 'review' }, h('p', null, t('reviewConfirm' + cap)), h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'button', className: confirming === 'delete' ? 'lv-mem2-btn is-danger-solid' : 'lv-mem2-btn is-primary', disabled: busy, onClick: () => decide(confirming) }, t('review' + cap)), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, 'data-mem-cancel': 'true', onClick: () => setReviewConfirm(null) }, t('reviewCancel')))) : null);
           })));
         if (items.length > 0) bodyNode.push(h('ul', { className: 'lv-mem2-list', key: 'list' }, items.map(r => {
           const scopeLabel = r.scope?.kind === 'global' ? t('scopes').global : t('scopes').project; const okind = originKey(r);
@@ -195,23 +234,23 @@ function createOmniMemoryPanel(React) {
             h('div', { className: 'lv-mem2-source' }, sourceLine(r)),
             h('div', { className: 'lv-mem2-actions' },
               h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy || r.withheld, 'aria-expanded': correctId === r.id, onClick: () => { setConfirmDelete(null); setNotice(null); if (correctId === r.id) setCorrectId(null); else { setCorrectId(r.id); setCorrectText(''); } } }, t('correct')),
-              h('button', { type: 'button', className: 'lv-mem2-btn is-danger', disabled: busy, 'aria-expanded': confirmDelete === r.id, onClick: () => { setCorrectId(null); setNotice(null); setConfirmDelete(confirmDelete === r.id ? null : r.id); } }, t('delete'))),
+              h('button', { type: 'button', className: 'lv-mem2-btn is-danger', disabled: busy, 'aria-expanded': confirmDelete === r.id, onClick: event => { setCorrectId(null); setNotice(null); if (confirmDelete === r.id) setConfirmDelete(null); else { deleteTrigger.current = event?.currentTarget || null; setConfirmDelete(r.id); } } }, t('delete'))),
             correctId === r.id && h('form', { className: 'lv-mem2-correct', onSubmit: ev => { ev.preventDefault(); if (busy) return; void mutate({ action: 'correct', id: r.id, expectedRevision: r.revision, body: correctText }, t('savedCorrect'), () => { setCorrectId(null); setCorrectText(''); }); } },
               h('label', { className: 'lv-mem2-field', htmlFor: uid + '-correct-' + r.id }, h('span', null, t('correct')), h('textarea', { id: uid + '-correct-' + r.id, rows: 2, maxLength: 8000, value: correctText, disabled: busy, placeholder: t('correctPlaceholder'), onChange: ev => setCorrectText(ev.target.value), onKeyDown: ev => { if (ev.key === 'Escape') { ev.preventDefault(); setCorrectId(null); } } })),
               h('p', { className: 'lv-mem2-hint' }, t('correctHint')),
               h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'submit', className: 'lv-mem2-btn is-primary', disabled: busy || !correctText.trim() }, busy ? t('correcting') : t('saveCorrect')), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, onClick: () => { setCorrectId(null); setCorrectText(''); } }, t('cancel')))),
-            confirmDelete === r.id && h('div', { className: 'lv-mem2-confirm', role: 'alertdialog', 'aria-label': t('confirmDelete') },
+            confirmDelete === r.id && h('div', { className: 'lv-mem2-confirm', role: 'alertdialog', 'aria-label': t('confirmDelete'), ref: deleteBoxRef, tabIndex: -1, 'data-mem-alert': 'delete' },
               h('p', null, t('confirmDelete')),
-              h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'button', className: 'lv-mem2-btn is-danger-solid', disabled: busy, onClick: () => { void mutate({ action: 'delete', id: r.id, expectedRevision: r.revision }, t('deleted'), () => { setConfirmDelete(null); }); } }, busy ? t('deleting') : t('confirmDeleteBtn')), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, onClick: () => setConfirmDelete(null) }, t('cancel')))));
+              h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'button', className: 'lv-mem2-btn is-danger-solid', disabled: busy, onClick: () => { void mutate({ action: 'delete', id: r.id, expectedRevision: r.revision }, t('deleted'), () => { setConfirmDelete(null); }); } }, busy ? t('deleting') : t('confirmDeleteBtn')), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, 'data-mem-cancel': 'true', onClick: () => setConfirmDelete(null) }, t('cancel')))));
         })));
         const hasProjectActive = items.some(r => r.scope?.kind === 'workspace');
         if (data && hasProjectActive) bodyNode.push(h('div', { className: 'lv-mem2-clear', key: 'clear' },
-          !confirmClear ? h('button', { type: 'button', className: 'lv-mem2-btn is-danger', disabled: busy, onClick: () => { setConfirmClear(true); setNotice(null); } }, t('clear')) :
-            h('div', { className: 'lv-mem2-confirm', role: 'alertdialog', 'aria-label': t('confirmClear') }, h('p', null, t('confirmClear')), h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'button', className: 'lv-mem2-btn is-danger-solid', disabled: busy, onClick: () => { void mutate({ action: 'clear', scopeKind: 'workspace' }, t('cleared'), () => setConfirmClear(false)); } }, busy ? t('clearing') : t('confirmClearBtn')), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, onClick: () => setConfirmClear(false) }, t('cancel'))))));
+          !confirmClear ? h('button', { type: 'button', className: 'lv-mem2-btn is-danger', disabled: busy, onClick: event => { clearTrigger.current = event?.currentTarget || null; setConfirmClear(true); setNotice(null); } }, t('clear')) :
+            h('div', { className: 'lv-mem2-confirm', role: 'alertdialog', 'aria-label': t('confirmClear'), ref: clearBoxRef, tabIndex: -1, 'data-mem-alert': 'clear' }, h('p', null, t('confirmClear')), h('div', { className: 'lv-mem2-actions' }, h('button', { type: 'button', className: 'lv-mem2-btn is-danger-solid', disabled: busy, onClick: () => { void mutate({ action: 'clear', scopeKind: 'workspace' }, t('cleared'), () => setConfirmClear(false)); } }, busy ? t('clearing') : t('confirmClearBtn')), h('button', { type: 'button', className: 'lv-mem2-btn', disabled: busy, 'data-mem-cancel': 'true', onClick: () => setConfirmClear(false) }, t('cancel'))))));
       }
     }
     bodyNode.push(h('p', { className: 'lv-mem2-foot', key: 'foot' }, t('foot')));
-    return h('section', { className: 'omni-memory-glass lv-mem2', 'data-omni-memory': 'panel', 'data-memory-state': meta.kind, 'aria-labelledby': uid + '-title' },
+    return h('section', { className: 'omni-memory-glass lv-mem2', 'data-omni-memory': 'panel', 'data-memory-state': meta.kind, 'aria-labelledby': uid + '-title', ref: panelRef, tabIndex: -1 },
       h('header', { className: 'lv-mem2-head' },
         h('div', { className: 'lv-mem2-heading' }, h('span', { className: 'lv-mem2-kicker' }, t('kicker')), h('h3', { id: uid + '-title' }, t('title')), h('p', { className: 'lv-mem2-summary', role: 'status', 'aria-live': 'polite' }, summary)),
         h('div', { className: 'lv-mem2-head-actions' },

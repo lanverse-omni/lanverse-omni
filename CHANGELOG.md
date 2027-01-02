@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.3 — existing-capability quality fixes
+
+- Maintenance/quality release; no new capability beyond the read-only update check first introduced in the 1.1.2 candidate, now published in 1.1.3.
+- Removed the unused messages HTTP GET route; bounded message retention, per-query recovery timeout and accurate unknown/queued states; bounded collaboration requests/tasks; bounded memory tombstones/inactive records/cursors with indexed tombstone matching.
+- Scoped event rules to the caller workspace and reported truncated watchers; continuity now rolls back failed writes, clears store-write degraded state, bounds storage and cleans up lifecycle; checkpoint GC is fail-safe on corrupt manifests, cleans previews, computes quota once, fixes lock ownership and redacts status; preferences restore saves a pre-restore backup and recovers from corrupt latest backups; fixed delivery-check gap pop.
+- UI performance/accessibility: continuation card RO/rAF dedupe; whale obstacle caching/drag snapshots/lower polling; WebGL texture uploads only on pose changes with context-loss fallback; usage polling visibility/abort/stable subscriptions; Task Island rAF coalescing/rebinding; update badge contrast, bounded retries, build-metadata SemVer, overflow handling; removed nested forms, added modal inert and keyboard/focus improvements; legacy WebView AbortSignal fallback.
+- Update-check monotonic cache/backoff, concurrent plain reads prefer fresh cache during force refresh, response bodies cancelled on early returns; locale metadata synced.
+
+## 1.1.2 — read-only update check
+
+- New capability: the embedded homepage now shows a small read-only **Update available vX.Y.Z** badge when a newer release exists on npm. A fixed GET to `https://registry.npmjs.org/@lanverse/dsh-omni/latest` compares SemVer with the installed version; clicking opens GitHub Releases in a new tab. In-memory 6 h cache / 5 min failure backoff, GET-only, no local data, credentials, query parameters or cookies, no model, no disk writes, no automatic install or restart; failures silently hide the badge.
+- All reliability and security fixes from 1.0.2 remain; capability set otherwise unchanged.
+
 ## 1.0.2 — quality, reliability and security fixes
 
 - Maintenance release; capability set unchanged from 1.0.1. Fixes audit findings:

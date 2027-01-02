@@ -66,13 +66,16 @@ function createUsageUi(React) {
   let balanceReporter=null, balanceLocale="zh-CN";
   let officialPricingSnapshot=null; const pricingSubscribers=new Set();
   const emitPricing=next=>{officialPricingSnapshot=next;for(const fn of pricingSubscribers)try{fn();}catch(_){}};
+  const subscribePricing=fn=>{pricingSubscribers.add(fn);return()=>{pricingSubscribers.delete(fn);};};
+  const readPricingSnapshot=()=>officialPricingSnapshot;
+  const readPricingServerSnapshot=()=>null;
   function TokenBridge(props) {
     const { useTrajectory, useChat, sessionId, session, generation, lang } = props;
     const whali=typeof omniWhaleBridge!=="undefined"?omniWhaleBridge:null;
     const whaleToken=useRef(null), lastSignature=useRef(""), [priceRevision,setPriceRevision]=useState(0);
     if(!whaleToken.current)whaleToken.current=Symbol("omni-whale-headless-bridge");
     const subscribeGeneration=useMemo(()=>fn=>generation&&typeof generation.subscribe==="function"?generation.subscribe(fn):()=>{},[generation]);
-    const readGeneration=()=>generation&&typeof generation.getSnapshot==="function"?generation.getSnapshot():null;
+    const readGeneration=useMemo(()=>()=>generation&&typeof generation.getSnapshot==="function"?generation.getSnapshot():null,[generation]);
     const owner=useSyncExternalStore(subscribeGeneration,readGeneration);
     const requests=typeof useTrajectory==="function"?useTrajectory(s=>s?.requests):undefined;
     const turn=typeof useChat==="function"?useChat(s=>s?.timeline?.turnOrder?.at(-1)):undefined;
@@ -84,8 +87,8 @@ function createUsageUi(React) {
     const rows=useMemo(()=>usageRequests(requests),[requests]);
     const connected=Boolean(usageInt(owner?.id)&&sessionId&&session?.sessionId===sessionId&&!session.removed&&!session.openError&&session.openState==="open");
     const currentTurn=Number.isInteger(turn)?turn:null;
-    const rules=useMemo(()=>usageLocalPriceRules(),[priceRevision,rows]);
-    const officialPricing=useSyncExternalStore(fn=>{pricingSubscribers.add(fn);return()=>pricingSubscribers.delete(fn);},()=>officialPricingSnapshot,()=>null);
+    const rules=useMemo(()=>usageLocalPriceRules(),[priceRevision]);
+    const officialPricing=useSyncExternalStore(subscribePricing,readPricingSnapshot,readPricingServerSnapshot);
     const report=useMemo(()=>usageReportFor(rows,currentTurn,rules,officialPricing),[rows,currentTurn,priceRevision,officialPricing]);
     useEffect(()=>{if(typeof window==="undefined"||typeof window.addEventListener!=="function")return undefined;const onStorage=event=>{if(!event||event.key===null||USAGE_PRICE_STORE_KEYS.includes(event.key))setPriceRevision(value=>value+1);};window.addEventListener("storage",onStorage);return()=>window.removeEventListener("storage",onStorage);},[]);
     useEffect(()=>{if(balanceReporter)balanceReporter.setLocale(String(lang??"zh").toLowerCase().startsWith("zh")?"zh-CN":"en-US");},[lang]);
@@ -124,9 +127,15 @@ function createUsageUi(React) {
     },"lanverse-omni: headless balance report lifetime");
     ctx.effect(()=>{
       if(typeof fetch!=='function'||typeof setInterval!=='function')return ()=>{};
-      let alive=true,inFlight=false,poll=null;const url='/api/dsh-omni/deepseek-pricing';
-      const read=async()=>{if(!alive||inFlight)return;inFlight=true;try{const route=typeof ctx.connection?.fetch?.route==='function'?ctx.connection.fetch.route(url):url;const res=await fetch(route,{method:'GET',credentials:'same-origin',cache:'no-store'});if(!res.ok)throw Error('pricing-http-'+res.status);const body=await res.json();if(!alive)return;if(body?.ok&&body.snapshot?.schema==='lanverse-omni.deepseek-pricing.v1')emitPricing(body.snapshot);else throw Error('pricing-response-invalid');}catch(error){if(!alive)return;const prev=officialPricingSnapshot;if(prev){const age=Date.now()-Number(prev.fetchedAt||0),usable=age>=0&&age<=24*60*60*1000;emitPricing({...prev,status:usable?'stale':'unavailable',usable,mayBeOutdated:true,lastError:{code:String(error?.message||'pricing-route-failed').slice(0,120),at:Date.now()}});}else emitPricing({schema:'lanverse-omni.deepseek-pricing.v1',status:'unavailable',usable:false,models:[],fetchedAt:null,lastError:{code:String(error?.message||'pricing-route-failed').slice(0,120),at:Date.now()}});}finally{inFlight=false;}};
-      void read();poll=setInterval(()=>{void read();},30000);return ()=>{alive=false;if(poll)clearInterval(poll);};
+      let alive=true,inFlight=false,poll=null,controller=null;const url='/api/dsh-omni/deepseek-pricing';
+      const isHidden=()=>{try{return typeof document!=='undefined'&&document.hidden===true;}catch(_){return false;}};
+      const read=async()=>{if(!alive||inFlight||isHidden())return;inFlight=true;const ac=typeof AbortController==='function'?new AbortController():null;controller=ac;try{const route=typeof ctx.connection?.fetch?.route==='function'?ctx.connection.fetch.route(url):url;const res=await fetch(route,{method:'GET',credentials:'same-origin',cache:'no-store',...(ac?{signal:ac.signal}:{})});if(!res.ok)throw Error('pricing-http-'+res.status);const body=await res.json();if(!alive)return;if(body?.ok&&body.snapshot?.schema==='lanverse-omni.deepseek-pricing.v1')emitPricing(body.snapshot);else throw Error('pricing-response-invalid');}catch(error){if(!alive)return;const prev=officialPricingSnapshot;if(prev){const age=Date.now()-Number(prev.fetchedAt||0),usable=age>=0&&age<=24*60*60*1000;emitPricing({...prev,status:usable?'stale':'unavailable',usable,mayBeOutdated:true,lastError:{code:String(error?.message||'pricing-route-failed').slice(0,120),at:Date.now()}});}else emitPricing({schema:'lanverse-omni.deepseek-pricing.v1',status:'unavailable',usable:false,models:[],fetchedAt:null,lastError:{code:String(error?.message||'pricing-route-failed').slice(0,120),at:Date.now()}});}finally{if(controller===ac)controller=null;inFlight=false;}};
+      const stop=()=>{if(poll!==null){clearInterval(poll);poll=null;}};
+      const start=()=>{if(!alive||poll!==null||isHidden())return;poll=setInterval(()=>{if(isHidden())return;void read();},30000);};
+      const onVisibility=()=>{if(isHidden()){stop();return;}void read();start();};
+      if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){document.addEventListener('visibilitychange',onVisibility);}
+      if(!isHidden()){void read();start();}
+      return ()=>{alive=false;stop();if(typeof document!=='undefined'&&typeof document.removeEventListener==='function'){document.removeEventListener('visibilitychange',onVisibility);}try{controller?.abort();}catch(_){}controller=null;};
     },"lanverse-omni: realtime official DeepSeek pricing reader");
   }
   return { mount, formatTokens: usageTokenRound, formatCost: usageSessionTotal, createPayload: usageTokenPayload, officialBalance, preferences: balanceReportPreferences };

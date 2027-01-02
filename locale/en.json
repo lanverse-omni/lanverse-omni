@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Lanverse Omni",
-    "description": "Unified under the official blue-cyan Omni circuit medallion. Ready out of the box: a live Lanlan companion with jelly usage reports, official balance and live-priced CNY estimates, lightweight messages and structured collaboration across windows, local long-term memory, next-step suggestions, plugin-supplied global progress rules, and read-only global history recall. Only genuine privacy and habit preferences remain; backup and restore is secondary."
+    "description": "Lanverse Omni is a local-first companion and project workbench for DeepSeek Harness: an embedded homepage with a read-only update badge, Lanlan usage and balance reports, project continuity memory, file restore points, an event center, local long-term memory, lightweight cross-window messages and collaboration, next-step suggestions, global progress rules and read-only history recall. Core data stays local; the read-only update check only fetches the public npm manifest and never auto-installs or restarts."
   }
 }
